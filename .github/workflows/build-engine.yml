@@ -1,0 +1,58 @@
+name: build-engine
+# Builds the ONE Code-OSS engine (web/remote server, linux-arm64, includes its own matching Node.js) and publishes it as a
+# release; then triggers the APK build so the app picks it up automatically. Slow (roughly 40-90 min). Needs a public repo
+# (free arm64 runner).
+on:
+  workflow_dispatch:
+    inputs:
+      vscode_tag:
+        description: "microsoft/vscode release tag to build (must exist, e.g. 1.96.4)"
+        required: true
+        default: "1.96.4"
+permissions:
+  contents: write
+  actions: write
+jobs:
+  engine:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.vscode_tag }}
+    steps:
+      - name: Native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config python3 libx11-dev libxkbfile-dev libsecret-1-dev libkrb5-dev jq xz-utils
+      - name: Fetch Code-OSS source
+        run: git clone --depth 1 --branch "$TAG" https://github.com/microsoft/vscode.git vscode
+      - uses: actions/setup-node@v4
+        with: { node-version-file: vscode/.nvmrc }
+      - name: Open VSX as extension gallery (Code-OSS builds may not use Microsoft's marketplace)
+        working-directory: vscode
+        run: |
+          jq '.extensionsGallery = {
+                serviceUrl: "https://open-vsx.org/vscode/gallery",
+                itemUrl: "https://open-vsx.org/vscode/item",
+                resourceUrlTemplate: "https://open-vsx.org/vscode/unpkg/{publisher}/{name}/{version}/{path}" }' \
+             product.json > product.new && mv product.new product.json
+      - name: Install dependencies
+        working-directory: vscode
+        run: npm ci
+      - name: Build web server (REH) for linux-arm64
+        working-directory: vscode
+        env: { NODE_OPTIONS: "--max-old-space-size=8192" }
+        run: npm run gulp vscode-reh-web-linux-arm64-min
+      - name: Validate and package
+        run: |
+          D=vscode-reh-web-linux-arm64
+          test -f "$D/out/server-main.js" || { echo "ERROR: server-main.js missing"; exit 1; }
+          test -x "$D/node" || { echo "ERROR: bundled node missing"; exit 1; }
+          tar -cJf engine.tar.xz "$D"
+          sha256sum engine.tar.xz > engine.tar.xz.sha256
+          ls -lh engine.tar.xz
+      - name: Publish engine release
+        run: |
+          gh release delete "engine-$TAG" -y --cleanup-tag 2>/dev/null || true
+          gh release create "engine-$TAG" engine.tar.xz engine.tar.xz.sha256 --repo "${{ github.repository }}" \
+            --title "Code-OSS engine $TAG (linux-arm64)" --notes "Built from microsoft/vscode $TAG" --latest=false
+      - name: Trigger APK build
+        run: gh workflow run build.yml --repo "${{ github.repository }}" --ref main

@@ -1,19 +1,20 @@
 # VScoderoid Pro
 
-Native Android host (Kotlin) + one Code-OSS server + Debian 13 arm64 via PRoot + Node.js (IDE runtime only).
+Native Android host (Kotlin) + ONE Code-OSS server (with its own matching Node.js) + Debian 13 arm64 via PRoot.
 
-## Build (GitHub Actions or Codespaces)
-CI (`.github/workflows/build.yml`) does it all. Locally: `sudo apt install patchelf binutils`, `bash tools/fetch-proot.sh`,
-then `gradle :app:assembleDebug` (Gradle 8.10+, JDK 17). The build fails on purpose if PRoot is missing.
+## One-time setup (phone is enough)
+1. Repo > Settings > Secrets and variables > Actions > New secret: `KEY_PASSWORD` = long random string (25+ chars). Save it somewhere safe.
+2. Actions > `make-keystore` > Run workflow (creates the permanent signing key; never overwrites it).
+3. Actions > `build-engine` > Run workflow (builds Code-OSS arm64; it triggers the APK build when done).
+After that: every push to `main` builds a signed APK and publishes it under Releases. Install it over the old app - no uninstall.
+The signing key and `KEY_PASSWORD` must never change, or Android will refuse updates.
 
 ## Storage
-- Public: `/storage/emulated/0/.VScoderoid-pro/` (+ `.nomedia` marker file). Projects only. Changeable with the folder picker. Bind-mounted as `/workspace`.
-- Private (`filesDir`): Debian rootfs, PRoot, Node.js, engine, extensions, downloads, logs. Deleting projects cannot break the IDE.
+- Public: `/storage/emulated/0/.VScoderoid-pro/` (+ `.nomedia` marker file). Projects only; changeable with the folder picker; mounted as `/workspace`.
+- Private (`filesDir`): Debian rootfs, PRoot, engine, extensions, downloads, logs.
 
 ## Setup flow (automatic on first launch)
-device check -> download Debian (sha256 from the same release dir) -> extract to `debian.partial`, validate, atomic rename ->
-configure -> apt base packages -> Node.js (sha256 from SHASUMS256.txt) -> Code-OSS engine (sha256 from `assets/engine.json`).
-State is in `setup-state.properties`; interrupted runs resume, failed runs stop with the error shown and a Retry button.
+device check -> Debian download (sha256) -> extract + validate + atomic rename -> configure -> apt base packages -> engine (sha256 from `assets/engine.json`, written by CI).
 
-## Status of this round
-See TESTING.md. Nothing has been compiled or run on a device yet.
+## Mobile keys
+Bottom bar: Esc, Tab, sticky Ctrl/Alt/Shift (also apply to the next letter typed on the soft keyboard), F1 (Command Palette), arrows, Home/End/PgUp/PgDn, symbols.

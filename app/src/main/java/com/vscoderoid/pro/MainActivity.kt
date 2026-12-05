@@ -10,7 +10,9 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
+import android.widget.HorizontalScrollView
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -37,7 +39,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var bar: ProgressBar
     private lateinit var action: Button
     private lateinit var folder: Button
-    private lateinit var web: WebView
+    private lateinit var web: IdeWebView
 
     private var setupRunning = false
     private var userStopped = false
@@ -167,6 +169,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun buildKeyBar(): View {
+        val on = Color.parseColor("#1E5FD0"); val off = Color.parseColor("#3C3C3C")
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#252526")) }
+        val toggles = mutableMapOf<Int, Button>()
+        fun refresh() { toggles.forEach { (m, b) -> b.setBackgroundColor(if (web.mods.has(m)) on else off) } }
+        web.onModsChanged = { runOnUiThread { refresh() } }
+        fun key(label: String, click: () -> Unit): Button = Button(this).apply {
+            text = label; isAllCaps = false; textSize = 14f; minWidth = 0; minimumWidth = dp(44)
+            setTextColor(Color.WHITE); setBackgroundColor(off); setPadding(dp(8), 0, dp(8), 0)
+            isFocusable = false; isFocusableInTouchMode = false       // never steal focus from the editor
+            setOnClickListener { click() }
+        }.also { row.addView(it, LinearLayout.LayoutParams(-2, dp(44)).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }) }
+        fun toggle(label: String, m: Int) { toggles[m] = key(label) { web.mods.toggle(m); refresh() } }
+
+        key("Esc") { web.press(KeyEvent.KEYCODE_ESCAPE) }
+        key("Tab") { web.press(KeyEvent.KEYCODE_TAB) }
+        toggle("Ctrl", KeyEvent.META_CTRL_ON)
+        toggle("Alt", KeyEvent.META_ALT_ON)
+        toggle("Shift", KeyEvent.META_SHIFT_ON)
+        key("F1") { web.press(KeyEvent.KEYCODE_F1) }                  // opens the VS Code Command Palette
+        key("\u2190") { web.press(KeyEvent.KEYCODE_DPAD_LEFT) }
+        key("\u2191") { web.press(KeyEvent.KEYCODE_DPAD_UP) }
+        key("\u2193") { web.press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        key("\u2192") { web.press(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        key("Home") { web.press(KeyEvent.KEYCODE_MOVE_HOME) }
+        key("End") { web.press(KeyEvent.KEYCODE_MOVE_END) }
+        key("PgUp") { web.press(KeyEvent.KEYCODE_PAGE_UP) }
+        key("PgDn") { web.press(KeyEvent.KEYCODE_PAGE_DOWN) }
+        for (c in "{}()[]<>/\\|~`'\"$-_=+*&!#%;:") key(c.toString()) { web.typeChar(c) }
+        return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+    }
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun buildUi() {
@@ -191,7 +225,7 @@ class MainActivity : ComponentActivity() {
         tb("Restart") { loadedToken = ""; showStatus("Restarting IDE", "Please wait...", null, null, indeterminate = true); IdeService.restart(this) }
         tb("Stop") { userStopped = true; IdeService.stop(this); showStatus("IDE stopped", "The IDE server is not running.", "Start IDE") { userStopped = false; loadedToken = ""; startIde() } }
 
-        web = WebView(this).apply {
+        web = IdeWebView(this).apply {
             settings.apply {
                 javaScriptEnabled = true; domStorageEnabled = true
                 allowFileAccess = false; allowContentAccess = false
@@ -209,6 +243,7 @@ class MainActivity : ComponentActivity() {
         }
         webPane.addView(bar2, LinearLayout.LayoutParams(-1, -2))
         webPane.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        webPane.addView(buildKeyBar(), LinearLayout.LayoutParams(-1, -2))
 
         root.addView(statusPane, LinearLayout.LayoutParams(-1, -1))
         root.addView(webPane, LinearLayout.LayoutParams(-1, -1))

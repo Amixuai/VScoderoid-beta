@@ -20,7 +20,6 @@ class SetupManager(private val ctx: Context, private val paths: Paths, private v
         ROOTFS_EXTRACT("Extracting Debian"),
         ROOTFS_CONFIG("Configuring Debian"),
         BASE_PACKAGES("Installing base packages"),
-        NODE("Installing Node.js (IDE runtime)"),
         ENGINE("Installing Code-OSS engine")
     }
 
@@ -52,8 +51,8 @@ class SetupManager(private val ctx: Context, private val paths: Paths, private v
         Step.ROOTFS_EXTRACT -> flag(s) && rootfsOk()
         Step.ROOTFS_CONFIG -> flag(s) && paths.inRootfs("etc/resolv.conf").exists()
         Step.BASE_PACKAGES -> flag(s) && paths.inRootfs("usr/bin/git").exists()
-        Step.NODE -> flag(s) && paths.inRootfs("${Config.NODE_DIR}/bin/node").exists()
-        Step.ENGINE -> flag(s) && paths.inRootfs("${Config.ENGINE_DIR}/out/server-main.js").exists()
+        Step.ENGINE -> flag(s) && paths.inRootfs("${Config.ENGINE_DIR}/out/server-main.js").exists() &&
+            paths.inRootfs("${Config.ENGINE_DIR}/node").exists()
     }
 
     fun isComplete(): Boolean = Step.values().filter { it != Step.DEVICE }.all { isDone(it) }
@@ -111,7 +110,6 @@ class SetupManager(private val ctx: Context, private val paths: Paths, private v
                 if (code != 0) throw IOException("apt setup failed (exit $code). See logs/setup.log")
                 if (!paths.inRootfs("usr/bin/git").exists()) throw IOException("git not installed after apt step")
             }
-            Step.NODE -> installNode(report)
             Step.ENGINE -> installEngine(report)
         }
     }
@@ -141,26 +139,6 @@ class SetupManager(private val ctx: Context, private val paths: Paths, private v
         Scripts.install(ctx, paths)
     }
 
-    private fun installNode(report: (String, Float) -> Unit) {
-        val sums = Downloader.fetchText(Config.NODE_BASE + "SHASUMS256.txt")
-        val line = sums.lineSequence().firstOrNull { it.trim().endsWith("  " + Config.NODE_ARCHIVE) }
-            ?: throw IOException("No checksum for ${Config.NODE_ARCHIVE}")
-        val sha = line.trim().split(Regex("\\s+"))[0]
-        val archive = File(paths.downloads, Config.NODE_ARCHIVE)
-        Downloader.download(Config.NODE_BASE + Config.NODE_ARCHIVE, archive, sha) { d, t ->
-            report("Downloading Node.js ${mb(d)}", if (t > 0) d.toFloat() / t else 0f)
-        }
-        val tmp = paths.inRootfs(Config.NODE_DIR + ".partial")
-        FileUtil.deleteTree(tmp); FileUtil.deleteTree(paths.inRootfs(Config.NODE_DIR))
-        TarExtractor.extract(archive, tmp, 1) { report("Extracting Node.js", it) }
-        if (!tmp.renameTo(paths.inRootfs(Config.NODE_DIR))) throw IOException("Could not move Node.js into place")
-        archive.delete()
-        val out = StringBuilder()
-        val code = proot.run("${Config.NODE_DIR}/bin/node --version", log) { out.append(it) }
-        if (code != 0 || out.toString().trim() != "v${Config.NODE_VERSION}")
-            throw IOException("Node.js validation failed (exit $code, output '${out.toString().trim()}')")
-    }
-
     private fun installEngine(report: (String, Float) -> Unit) {
         val m = JSONObject(ctx.assets.open("engine.json").bufferedReader().use { it.readText() })
         val url = m.optString("url"); val sha = m.optString("sha256"); val strip = m.optInt("strip", 1)
@@ -177,5 +155,10 @@ class SetupManager(private val ctx: Context, private val paths: Paths, private v
         if (!File(tmp, "out/server-main.js").exists()) throw IOException("Engine validation failed: out/server-main.js missing")
         if (!tmp.renameTo(paths.inRootfs(Config.ENGINE_DIR))) throw IOException("Could not move engine into place")
         archive.delete()
+        // The engine ships the exact Node.js its native modules (node-pty etc.) were built for: no second Node install.
+        val out = StringBuilder()
+        val code = proot.run("${Config.ENGINE_DIR}/node --version", log) { out.append(it) }
+        if (code != 0 || !out.toString().trim().startsWith("v"))
+            throw IOException("Bundled Node.js failed to run (exit $code): ${out.toString().trim()}")
     }
 }
