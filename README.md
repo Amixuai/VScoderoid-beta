@@ -25,3 +25,8 @@ Bottom bar: Esc, Tab, sticky Ctrl/Alt/Shift (also apply to the next letter typed
   Everything that is not localhost opens in the phone browser.
 - If the dev server cannot be reached (e.g. `ERR_CONNECTION_RESET`), the same path is served from the workspace by a built-in
   loopback server (`127.0.0.1:8766`, random token, workspace only, auto-reload when files change).
+
+## Status bar
+- Swipeable: the bottom status bar scrolls left/right so every item is reachable (CSS injected into the IDE page, no extra UI).
+- Taller: `build-engine` has an input `statusbar_height` (default 30, VS Code's own is 22). It patches the Code-OSS source so VS Code's
+  layout stays correct. It fails fast (before the long build) if the source no longer matches; set it to 0 to skip the patch.

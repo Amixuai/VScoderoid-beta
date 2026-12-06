@@ -9,6 +9,10 @@ on:
         description: "microsoft/vscode release tag to build (must exist, e.g. 1.96.4)"
         required: true
         default: "1.96.4"
+      statusbar_height:
+        description: "Status bar height in px (VS Code default is 22; 0 = leave unchanged)"
+        required: true
+        default: "30"
 permissions:
   contents: write
   actions: write
@@ -26,6 +30,19 @@ jobs:
         run: git clone --depth 1 --branch "$TAG" https://github.com/microsoft/vscode.git vscode
       - uses: actions/setup-node@v4
         with: { node-version-file: vscode/.nvmrc }
+      - name: Taller status bar (layout-safe patch of the Code-OSS source)
+        working-directory: vscode
+        run: |
+          H="${{ inputs.statusbar_height }}"
+          if [ "$H" = "0" ]; then echo "status bar left unchanged"; exit 0; fi
+          TS="$(find src/vs/workbench/browser/parts/statusbar -name statusbarPart.ts | head -n1)"
+          CSS="$(find src/vs/workbench/browser/parts/statusbar -name statusbarpart.css | head -n1)"
+          [ -n "$TS" ] && [ -n "$CSS" ] || { echo "::error::status bar sources not found for this tag"; exit 1; }
+          grep -nE '= 22;' "$TS" || { echo "::error::no '= 22;' height in $TS - patch must be updated for this VS Code version (or set statusbar_height to 0)"; exit 1; }
+          grep -n '22px' "$CSS" || { echo "::error::no 22px in $CSS - patch must be updated for this VS Code version"; exit 1; }
+          sed -i -E "s/= 22;/= ${H};/g" "$TS"
+          sed -i -E "s/\b22px/${H}px/g" "$CSS"
+          git diff --stat
       - name: Open VSX as extension gallery (Code-OSS builds may not use Microsoft's marketplace)
         working-directory: vscode
         run: |

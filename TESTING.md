@@ -29,3 +29,5 @@ Logs on device: filesDir/logs/setup.log and ide.log.
 | 25 | Notification actions Folder / Restart / Stop | UNTESTED |
 
 Known open question: why Live Server on 127.0.0.1:5500 resets inside PRoot is not diagnosed (no server log available). The fallback makes previews work regardless.
+| 26 | Status bar swipes left/right and shows all items | UNTESTED |
+| 27 | Taller status bar (needs a new build-engine run with statusbar_height) | UNTESTED |

@@ -295,6 +295,9 @@ class MainActivity : ComponentActivity() {
                     routeUrl(u)                                          // preview / external browser; the IDE page is never replaced
                     return true
                 }
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (url != null && url.startsWith("http://127.0.0.1:${Config.IDE_PORT}")) view.evaluateJavascript(Inject.JS, null)
+                }
             }
             // window.open() / "Open in browser" from the IDE (Live Server, Simple Browser...) lands here
             webChromeClient = object : WebChromeClient() {
