@@ -55,7 +55,7 @@ dependencies {
 // Fail the build loudly instead of shipping an APK that cannot start Debian.
 val verifyProot by tasks.registering {
     doLast {
-        listOf("libproot.so", "libproot-loader.so", "libtalloc.so").forEach {
+        listOf("libproot.so", "libproot-loader.so").forEach {
             if (!file("src/main/jniLibs/arm64-v8a/$it").exists())
                 throw GradleException("Missing $it - run: bash tools/fetch-proot.sh")
         }

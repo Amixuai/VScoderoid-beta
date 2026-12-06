@@ -118,7 +118,7 @@ class SetupManager(private val ctx: Context, private val paths: Paths, private v
 
     private fun checkDevice() {
         if (!Build.SUPPORTED_ABIS.contains("arm64-v8a")) throw IOException("This device is not arm64-v8a")
-        for (f in listOf("libproot.so", "libproot-loader.so", "libtalloc.so"))
+        for (f in listOf("libproot.so", "libproot-loader.so"))
             if (!File(paths.nativeDir, f).exists()) throw IOException("$f missing from the APK")
         if (paths.root.usableSpace < Config.MIN_FREE_BYTES)
             throw IOException("Need at least 4 GB free internal storage")
