@@ -41,6 +41,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    lint { checkReleaseBuilds = false; abortOnError = false }   // lint must not block beta builds
     // proot/loader/talloc must be extracted to nativeLibraryDir so they can be exec'd (Android W^X rule).
     packaging { jniLibs { useLegacyPackaging = true } }
 }

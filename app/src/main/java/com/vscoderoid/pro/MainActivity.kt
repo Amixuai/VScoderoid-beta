@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
         }
         when (IdeService.status) {
             IdeService.Status.READY -> showWeb()
-            IdeService.Status.STARTING -> showStatus("Starting IDE", "Please wait...", null, null, indeterminate = true)
+            IdeService.Status.STARTING -> showStatus("Starting IDE", "Please wait...", indeterminate = true)
             IdeService.Status.FAILED -> {}                       // error screen stays until the user retries
             IdeService.Status.STOPPED -> if (!setupRunning && !userStopped) beginSetupOrStart()
         }
@@ -111,14 +111,14 @@ class MainActivity : ComponentActivity() {
             showStatus("Workspace problem", it.message ?: "Cannot open workspace", "Choose folder") { pickFolder.launch(null) }
             return
         }
-        showStatus("Starting IDE", "Please wait...", null, null, indeterminate = true)
+        showStatus("Starting IDE", "Please wait...", indeterminate = true)
         IdeService.start(this)
     }
 
     private fun onIdeStatus(s: IdeService.Status, msg: String?) {
         when (s) {
             IdeService.Status.READY -> showWeb()
-            IdeService.Status.STARTING -> showStatus("Starting IDE", "Please wait...", null, null, indeterminate = true)
+            IdeService.Status.STARTING -> showStatus("Starting IDE", "Please wait...", indeterminate = true)
             IdeService.Status.FAILED -> showStatus("IDE failed", msg ?: "Unknown error", "Retry") { startIde() }
             IdeService.Status.STOPPED -> {}
         }
@@ -140,13 +140,14 @@ class MainActivity : ComponentActivity() {
         if (p.error != null) {
             showStatus("Setup failed", p.error, "Retry") { if (!setupRunning) beginSetupOrStart() }
         } else {
-            showStatus(p.step?.label ?: "Setup", p.message, null, null, fraction = p.fraction)
+            showStatus(p.step?.label ?: "Setup", p.message, fraction = p.fraction)
         }
     }
 
     private fun showStatus(
-        t: String, m: String, btn: String?, onBtn: (() -> Unit)?,
-        indeterminate: Boolean = false, fraction: Float? = null
+        t: String, m: String, btn: String? = null,
+        indeterminate: Boolean = false, fraction: Float? = null,
+        onBtn: (() -> Unit)? = null          // last parameter so a trailing lambda { ... } binds to it
     ) {
         webPane.visibility = View.GONE
         statusPane.visibility = View.VISIBLE
@@ -222,7 +223,7 @@ class MainActivity : ComponentActivity() {
             text = label; isAllCaps = false; setOnClickListener { f() }
         }.also { bar2.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
         tb("Folder") { pickFolder.launch(null) }
-        tb("Restart") { loadedToken = ""; showStatus("Restarting IDE", "Please wait...", null, null, indeterminate = true); IdeService.restart(this) }
+        tb("Restart") { loadedToken = ""; showStatus("Restarting IDE", "Please wait...", indeterminate = true); IdeService.restart(this) }
         tb("Stop") { userStopped = true; IdeService.stop(this); showStatus("IDE stopped", "The IDE server is not running.", "Start IDE") { userStopped = false; loadedToken = ""; startIde() } }
 
         web = IdeWebView(this).apply {
