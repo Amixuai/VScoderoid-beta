@@ -3,7 +3,7 @@ package com.vscoderoid.pro
 /** Single source of truth for versions/URLs. tools/check-urls.sh parses this file in CI. */
 object Config {
     const val ROOTFS_BASE =
-        "https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/dist-arm64v8/trixie/slim/"
+        "https://github.com/Amixuai/VScoderoid-beta/releases/download/rootfs-trixie/"
     const val ROOTFS_ARCHIVE = "rootfs.tar.xz"
     const val IDE_PORT = 8765
     const val DEFAULT_WORKSPACE = "/storage/emulated/0/.VScoderoid-pro"

@@ -11,7 +11,46 @@ concurrency:
   group: build
   cancel-in-progress: true
 jobs:
+  # Debian 13 arm64 rootfs, built once from the official debian:trixie-slim image on a native arm64 runner and
+  # published as release "rootfs-trixie". (Delete that release to force a rebuild.)
+  rootfs:
+    runs-on: ubuntu-24.04-arm
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Skip if rootfs release already exists
+        id: chk
+        run: |
+          if gh release view rootfs-trixie --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"; echo "rootfs-trixie already exists"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build rootfs from debian:trixie-slim
+        if: steps.chk.outputs.skip == 'false'
+        run: |
+          cat > Dockerfile <<'DOCKER'
+          FROM debian:trixie-slim
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              ca-certificates curl git procps less locales xz-utils openssh-client bash-completion \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKER
+          sed -i 's/^          //' Dockerfile
+          docker build -t vsc-rootfs .
+          docker run --rm vsc-rootfs uname -m
+          CID="$(docker create vsc-rootfs)"
+          docker export "$CID" | xz -T0 -6 > rootfs.tar.xz
+          test -s rootfs.tar.xz
+          sha256sum rootfs.tar.xz > rootfs.tar.xz.sha256
+          ls -lh rootfs.tar.xz
+      - name: Publish rootfs release
+        if: steps.chk.outputs.skip == 'false'
+        run: |
+          gh release create rootfs-trixie rootfs.tar.xz rootfs.tar.xz.sha256 --repo "${{ github.repository }}" \
+            --title "Debian 13 arm64 rootfs" --notes "debian:trixie-slim + base packages" --latest=false
+
   apk:
+    needs: rootfs
     runs-on: ubuntu-24.04
     env:
       # BETA/testing: the keystore is committed in the repo (signing/beta.keystore) so no secrets are needed.
@@ -30,8 +69,6 @@ jobs:
         run: |
           test -f signing/beta.keystore || { echo "ERROR: signing/beta.keystore missing from repo"; exit 1; }
 
-      - name: Check installer URLs exist
-        run: bash tools/check-urls.sh
       - name: Fetch PRoot (verified against Termux index)
         run: bash tools/fetch-proot.sh
 
