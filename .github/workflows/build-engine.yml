@@ -77,10 +77,36 @@ jobs:
           tar -cJf engine.tar.xz "$D"
           sha256sum engine.tar.xz > engine.tar.xz.sha256
           ls -lh engine.tar.xz
+      - name: Keep the built engine (so a failed publish never needs a 35-minute rebuild)
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-package
+          path: |
+            engine.tar.xz
+            engine.tar.xz.sha256
+          retention-days: 7
+          compression-level: 0
+
+  # Separate job: if publishing fails, use "Re-run failed jobs" - it reuses the artifact and does NOT rebuild.
+  publish:
+    needs: engine
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.vscode_tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-package
       - name: Publish engine release
         run: |
-          gh release delete "engine-$TAG" -y --cleanup-tag 2>/dev/null || true
-          gh release create "engine-$TAG" engine.tar.xz engine.tar.xz.sha256 --repo "${{ github.repository }}" \
+          ls -l engine.tar.xz engine.tar.xz.sha256
+          if gh release view "engine-$TAG" >/dev/null 2>&1; then
+            echo "replacing existing release engine-$TAG"
+            gh release delete "engine-$TAG" --cleanup-tag -y
+          fi
+          gh release create "engine-$TAG" engine.tar.xz engine.tar.xz.sha256 \
             --title "Code-OSS engine $TAG (linux-arm64)" --notes "Built from microsoft/vscode $TAG" --latest=false
       - name: Trigger APK build
-        run: gh workflow run build.yml --repo "${{ github.repository }}" --ref main
+        run: gh workflow run build.yml --ref main
