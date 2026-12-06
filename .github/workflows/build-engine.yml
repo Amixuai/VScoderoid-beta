@@ -53,10 +53,21 @@ jobs:
              product.json > product.new && mv product.new product.json
       - name: Install dependencies
         working-directory: vscode
-        run: npm ci
+        env:
+          GITHUB_TOKEN: ${{ github.token }}          # @vscode/ripgrep downloads from the GitHub API; anonymous calls get 403
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"          # the web server build needs no Electron
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: |
+          for i in 1 2 3; do
+            npm ci && exit 0
+            echo "npm ci failed (attempt $i), retrying in 20s"; sleep 20
+          done
+          echo "::error::npm ci failed 3 times"; exit 1
       - name: Build web server (REH) for linux-arm64
         working-directory: vscode
-        env: { NODE_OPTIONS: "--max-old-space-size=8192" }
+        env:
+          NODE_OPTIONS: "--max-old-space-size=8192"
+          GITHUB_TOKEN: ${{ github.token }}
         run: npm run gulp vscode-reh-web-linux-arm64-min
       - name: Validate and package
         run: |
