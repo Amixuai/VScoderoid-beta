@@ -2,12 +2,11 @@
 
 Native Android host (Kotlin) + ONE Code-OSS server (with its own matching Node.js) + Debian 13 arm64 via PRoot.
 
-## One-time setup (phone is enough)
-1. Repo > Settings > Secrets and variables > Actions > New secret: `KEY_PASSWORD` = long random string (25+ chars). Save it somewhere safe.
-2. Actions > `make-keystore` > Run workflow (creates the permanent signing key; never overwrites it).
-3. Actions > `build-engine` > Run workflow (builds Code-OSS arm64; it triggers the APK build when done).
-After that: every push to `main` builds a signed APK and publishes it under Releases. Install it over the old app - no uninstall.
-The signing key and `KEY_PASSWORD` must never change, or Android will refuse updates.
+## Builds and updates (beta)
+Signing key: `signing/beta.keystore` is committed in the repo on purpose (testing build, no secrets needed). It must never change,
+or Android will refuse to install new APKs over the old one. (Anyone can read it, so this is NOT for a public release.)
+1. Push to `main` -> `build` workflow -> signed APK under Releases. Install over the old app, no uninstall.
+2. Run `build-engine` once (Actions tab, 40-90 min); it triggers a new APK build when done.
 
 ## Storage
 - Public: `/storage/emulated/0/.VScoderoid-pro/` (+ `.nomedia` marker file). Projects only; changeable with the folder picker; mounted as `/workspace`.

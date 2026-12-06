@@ -14,7 +14,10 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     env:
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      # BETA/testing: the keystore is committed in the repo (signing/beta.keystore) so no secrets are needed.
+      # Same key every build => each new APK installs as an update over the old one.
+      KEY_PASSWORD: vscoderoid-beta
+      KEYSTORE_PATH: ${{ github.workspace }}/signing/beta.keystore
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -23,13 +26,9 @@ jobs:
       - name: Tools for proot packaging
         run: sudo apt-get update && sudo apt-get install -y patchelf binutils
 
-      - name: Decrypt signing key
+      - name: Check signing key is present
         run: |
-          [ -n "$KEY_PASSWORD" ] || { echo "ERROR: repository secret KEY_PASSWORD is missing"; exit 1; }
-          [ -f signing/release.keystore.enc ] || { echo "ERROR: run the 'make-keystore' workflow once first"; exit 1; }
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in signing/release.keystore.enc \
-            -out "$RUNNER_TEMP/release.keystore" -pass env:KEY_PASSWORD
-          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          test -f signing/beta.keystore || { echo "ERROR: signing/beta.keystore missing from repo"; exit 1; }
 
       - name: Check installer URLs exist
         run: bash tools/check-urls.sh
