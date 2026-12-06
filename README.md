@@ -17,3 +17,11 @@ device check -> Debian download (sha256) -> extract + validate + atomic rename -
 
 ## Mobile keys
 Bottom bar: Esc, Tab, sticky Ctrl/Alt/Shift (also apply to the next letter typed on the soft keyboard), F1 (Command Palette), arrows, Home/End/PgUp/PgDn, symbols.
+
+## Previews and links (Round 3)
+- No toolbar above the IDE any more. Folder / Restart / Stop are actions on the running notification.
+- Links and `window.open` from the IDE: `127.0.0.1:<other port>` (Live Server, Vite, Flask...) opens in a preview overlay on top of the IDE.
+  Back closes the overlay and returns to the IDE. Back on the IDE itself moves the app to the background (server keeps running).
+  Everything that is not localhost opens in the phone browser.
+- If the dev server cannot be reached (e.g. `ERR_CONNECTION_RESET`), the same path is served from the workspace by a built-in
+  loopback server (`127.0.0.1:8766`, random token, workspace only, auto-reload when files change).

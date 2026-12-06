@@ -24,3 +24,8 @@ Logs on device: filesDir/logs/setup.log and ide.log.
 
 | 21 | Signed update installs over old APK | UNTESTED |
 | 22 | Key bar (Esc/Tab/Ctrl/arrows/symbols) | UNTESTED |
+| 23 | Preview overlay opens from Live Server / window.open, Back returns to IDE | UNTESTED |
+| 24 | Built-in preview fallback when port 5500 resets | UNTESTED |
+| 25 | Notification actions Folder / Restart / Stop | UNTESTED |
+
+Known open question: why Live Server on 127.0.0.1:5500 resets inside PRoot is not diagnosed (no server log available). The fallback makes previews work regardless.

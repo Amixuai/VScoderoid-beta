@@ -52,6 +52,7 @@ class IdeService : Service() {
     private lateinit var ws: WorkspaceStore
     private lateinit var proot: ProotRunner
     private lateinit var log: Logger
+    private lateinit var preview: PreviewServer
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -59,6 +60,7 @@ class IdeService : Service() {
         super.onCreate()
         paths = Paths(this); ws = WorkspaceStore(this); proot = ProotRunner(paths, ws)
         log = Logger(File(paths.logs, "ide.log"))
+        preview = PreviewServer({ File(ws.path) }, log)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -67,6 +69,7 @@ class IdeService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopping = true
+                preview.stop()
                 Thread { killProcess() }.start()
                 stopSelf()
             }
@@ -81,11 +84,13 @@ class IdeService : Service() {
 
     override fun onDestroy() {
         stopping = true
+        preview.stop()
         Thread { killProcess() }.start()
         super.onDestroy()
     }
 
     private fun startSupervisor() {
+        preview.start()
         stopping = false; restartRequested = false
         supervisor = Thread({ supervise() }, "ide-supervisor").also { it.start() }
     }
@@ -163,15 +168,19 @@ class IdeService : Service() {
     }
 
     private fun notification(): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val stop = PendingIntent.getService(this, 1, Intent(this, IdeService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
+        val folder = PendingIntent.getActivity(this, 2,
+            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_PICK_FOLDER, true), flags)
+        val restart = PendingIntent.getService(this, 3, Intent(this, IdeService::class.java).setAction(ACTION_RESTART), flags)
+        val stop = PendingIntent.getService(this, 1, Intent(this, IdeService::class.java).setAction(ACTION_STOP), flags)
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle("VScoderoid Pro")
             .setContentText("IDE server is running")
             .setContentIntent(open)
+            .addAction(0, "Folder", folder)
+            .addAction(0, "Restart", restart)
             .addAction(0, "Stop", stop)
             .setOngoing(true)
             .build()

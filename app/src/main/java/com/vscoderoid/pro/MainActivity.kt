@@ -12,6 +12,10 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.os.Message
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -28,6 +32,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 
 class MainActivity : ComponentActivity() {
 
+    companion object { const val EXTRA_PICK_FOLDER = "pick_folder" }
+
     private lateinit var paths: Paths
     private lateinit var ws: WorkspaceStore
     private lateinit var setup: SetupManager
@@ -40,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var action: Button
     private lateinit var folder: Button
     private lateinit var web: IdeWebView
+    private lateinit var previewWeb: WebView
 
     private var setupRunning = false
     private var userStopped = false
@@ -58,15 +65,30 @@ class MainActivity : ComponentActivity() {
         buildUi()
         IdeService.listeners.add(ideListener)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() { moveTaskToBack(true) }   // keep the IDE running in background
+            override fun handleOnBackPressed() {
+                when {
+                    previewWeb.visibility == View.VISIBLE ->            // back from a preview returns to the IDE, never leaves the app
+                        if (previewWeb.canGoBack()) previewWeb.goBack() else closePreview()
+                    else -> moveTaskToBack(true)                         // keep the IDE server running in background
+                }
+            }
         })
     }
 
-    override fun onResume() { super.onResume(); proceed() }
+    override fun onResume() { super.onResume(); proceed(); handleIntent(intent) }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleIntent(intent) }
+
+    private fun handleIntent(i: Intent?) {
+        if (i?.getBooleanExtra(EXTRA_PICK_FOLDER, false) == true && hasStorageAccess()) {
+            i.removeExtra(EXTRA_PICK_FOLDER)
+            pickFolder.launch(null)
+        }
+    }
 
     override fun onDestroy() {
         IdeService.listeners.remove(ideListener)
-        web.destroy()
+        web.destroy(); previewWeb.destroy()
         super.onDestroy()
     }
 
@@ -120,7 +142,10 @@ class MainActivity : ComponentActivity() {
             IdeService.Status.READY -> showWeb()
             IdeService.Status.STARTING -> showStatus("Starting IDE", "Please wait...", indeterminate = true)
             IdeService.Status.FAILED -> showStatus("IDE failed", msg ?: "Unknown error", "Retry") { startIde() }
-            IdeService.Status.STOPPED -> {}
+            IdeService.Status.STOPPED -> {
+                userStopped = true; loadedToken = ""
+                showStatus("IDE stopped", "The IDE server is not running.", "Start IDE") { userStopped = false; startIde() }
+            }
         }
     }
 
@@ -149,6 +174,7 @@ class MainActivity : ComponentActivity() {
         indeterminate: Boolean = false, fraction: Float? = null,
         onBtn: (() -> Unit)? = null          // last parameter so a trailing lambda { ... } binds to it
     ) {
+        if (::previewWeb.isInitialized) previewWeb.visibility = View.GONE
         webPane.visibility = View.GONE
         statusPane.visibility = View.VISIBLE
         title.text = t; message.text = m
@@ -168,6 +194,39 @@ class MainActivity : ComponentActivity() {
             loadedToken = IdeService.token
             web.loadUrl("http://127.0.0.1:${Config.IDE_PORT}/?tkn=${IdeService.token}&folder=/workspace")
         }
+    }
+
+    // ---------------------------------------------------------------- previews / links
+
+    private fun isLocal(u: Uri) = u.host == "127.0.0.1" || u.host == "localhost"
+
+    /** Decides where a link goes: IDE stays in the IDE, local dev servers open in the preview overlay, the web opens externally. */
+    private fun routeUrl(u: Uri) {
+        when {
+            u.scheme != "http" && u.scheme != "https" -> {}
+            isLocal(u) && u.port == Config.IDE_PORT -> web.loadUrl(u.toString())
+            isLocal(u) -> openPreview(u.toString())
+            else -> try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
+        }
+    }
+
+    private fun openPreview(url: String) {
+        previewWeb.visibility = View.VISIBLE
+        previewWeb.loadUrl(url)
+    }
+
+    private fun closePreview() {
+        previewWeb.visibility = View.GONE
+        previewWeb.loadUrl("about:blank")
+        previewWeb.clearHistory()
+    }
+
+    /** The dev server (e.g. Live Server) was not reachable: serve the same path from the workspace with the built-in server. */
+    private fun previewFallback(failed: Uri) {
+        if (failed.port == Config.PREVIEW_PORT || PreviewServer.token.isEmpty()) return
+        val path = failed.encodedPath?.takeIf { it.isNotEmpty() } ?: "/"
+        Toast.makeText(this, "Dev server not reachable - showing the file from the built-in preview server", Toast.LENGTH_LONG).show()
+        previewWeb.loadUrl("http://127.0.0.1:${Config.PREVIEW_PORT}$path?pt=${PreviewServer.token}")
     }
 
     private fun buildKeyBar(): View {
@@ -205,7 +264,7 @@ class MainActivity : ComponentActivity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#1E1E1E")) }
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#1E1E1E")) }
 
         statusPane = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(24), dp(24), dp(24), dp(24))
@@ -218,13 +277,6 @@ class MainActivity : ComponentActivity() {
         listOf(title, message, bar, action, folder).forEach { statusPane.addView(it, LinearLayout.LayoutParams(-1, -2)) }
 
         webPane = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val bar2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#252526")) }
-        fun tb(label: String, f: () -> Unit) = Button(this).apply {
-            text = label; isAllCaps = false; setOnClickListener { f() }
-        }.also { bar2.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
-        tb("Folder") { pickFolder.launch(null) }
-        tb("Restart") { loadedToken = ""; showStatus("Restarting IDE", "Please wait...", indeterminate = true); IdeService.restart(this) }
-        tb("Stop") { userStopped = true; IdeService.stop(this); showStatus("IDE stopped", "The IDE server is not running.", "Start IDE") { userStopped = false; loadedToken = ""; startIde() } }
 
         web = IdeWebView(this).apply {
             settings.apply {
@@ -232,22 +284,62 @@ class MainActivity : ComponentActivity() {
                 allowFileAccess = false; allowContentAccess = false
                 mediaPlaybackRequiresUserGesture = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                setSupportMultipleWindows(true); javaScriptCanOpenWindowsAutomatically = true
             }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val h = request.url.host
-                    if (h == "127.0.0.1" || h == "localhost") return false    // IDE + local dev-server previews
-                    startActivity(Intent(Intent.ACTION_VIEW, request.url))     // everything else leaves the app
+                    if (!request.isForMainFrame) return false            // iframes (VS Code webviews) must keep loading
+                    val u = request.url
+                    if (u.scheme != "http" && u.scheme != "https") return false
+                    if (isLocal(u) && u.port == Config.IDE_PORT) return false
+                    routeUrl(u)                                          // preview / external browser; the IDE page is never replaced
+                    return true
+                }
+            }
+            // window.open() / "Open in browser" from the IDE (Live Server, Simple Browser...) lands here
+            webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                    val tmp = WebView(this@MainActivity)
+                    var routed = false
+                    fun go(u: Uri?) { if (!routed && u != null && u.scheme?.startsWith("http") == true) { routed = true; routeUrl(u); tmp.post { tmp.destroy() } } }
+                    tmp.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { go(r.url); return true }
+                        override fun onPageStarted(v: WebView, url: String?, f: android.graphics.Bitmap?) { go(url?.let { Uri.parse(it) }) }
+                    }
+                    (resultMsg.obj as WebView.WebViewTransport).webView = tmp
+                    resultMsg.sendToTarget()
                     return true
                 }
             }
         }
-        webPane.addView(bar2, LinearLayout.LayoutParams(-1, -2))
+
+        previewWeb = WebView(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.WHITE)
+            settings.apply {
+                javaScriptEnabled = true; domStorageEnabled = true
+                allowFileAccess = false; allowContentAccess = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            }
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (!request.isForMainFrame) return false
+                    val u = request.url
+                    if (u.scheme != "http" && u.scheme != "https") return false
+                    if (isLocal(u) && u.port != Config.IDE_PORT) return false
+                    routeUrl(u); return true
+                }
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame && isLocal(request.url)) previewFallback(request.url)
+                }
+            }
+        }
         webPane.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         webPane.addView(buildKeyBar(), LinearLayout.LayoutParams(-1, -2))
 
-        root.addView(statusPane, LinearLayout.LayoutParams(-1, -1))
-        root.addView(webPane, LinearLayout.LayoutParams(-1, -1))
+        root.addView(statusPane, FrameLayout.LayoutParams(-1, -1))
+        root.addView(webPane, FrameLayout.LayoutParams(-1, -1))
+        root.addView(previewWeb, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
     }
 }
