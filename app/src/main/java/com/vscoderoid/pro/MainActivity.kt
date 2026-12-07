@@ -11,6 +11,9 @@ import android.os.Environment
 import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.inputmethod.InputMethodManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import android.view.View
 import android.os.Message
 import android.webkit.WebChromeClient
@@ -193,6 +196,31 @@ class MainActivity : ComponentActivity() {
         if (loadedToken != IdeService.token) {
             loadedToken = IdeService.token
             web.loadUrl("http://127.0.0.1:${Config.IDE_PORT}/?tkn=${IdeService.token}&folder=/workspace&sbh=${Config.STATUSBAR_PX}")
+        }
+    }
+
+    // ---------------------------------------------------------------- keyboard
+
+    /** Volume-down toggles the soft keyboard while the IDE is on screen (opening it by tapping can be slow in a WebView). */
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && webPane.visibility == View.VISIBLE && previewWeb.visibility != View.VISIBLE) {
+            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) toggleKeyboard()
+            return true
+        }
+        return super.dispatchKeyEvent(e)
+    }
+
+    private fun toggleKeyboard() {
+        val imm = getSystemService(InputMethodManager::class.java)
+        val shown = ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        if (shown) {
+            imm.hideSoftInputFromWindow(web.windowToken, 0)
+        } else {
+            web.requestFocus()
+            // put the caret in the focused editor (or the first one) so the keyboard has a text target
+            web.evaluateJavascript("(function(){var t=document.querySelector('.monaco-editor.focused textarea.inputarea')||" +
+                "document.querySelector('.monaco-editor textarea.inputarea');if(t)t.focus();})()", null)
+            web.postDelayed({ imm.showSoftInput(web, InputMethodManager.SHOW_IMPLICIT) }, 60)
         }
     }
 

@@ -33,3 +33,5 @@ Known open question: why Live Server on 127.0.0.1:5500 resets inside PRoot is no
 | 27 | Taller status bar (needs a new build-engine run with statusbar_height) | UNTESTED |
 | 28 | Status bar shows ALL items again and swipes (CSS reproduced and verified in headless Chromium on a mock DOM, not on the real VS Code) | PARTLY CHECKED |
 | 29 | Status bar height 33 via ?sbh= (needs one more build-engine run) | UNTESTED |
+| 30 | Status bar swipe (touch swipe + tap verified in headless Chromium on a mock page that blocks touches like VS Code; not yet on the real app) | PARTLY CHECKED |
+| 31 | Volume-down toggles keyboard | UNTESTED |

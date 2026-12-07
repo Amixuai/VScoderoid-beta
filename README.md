@@ -30,3 +30,6 @@ Bottom bar: Esc, Tab, sticky Ctrl/Alt/Shift (also apply to the next letter typed
 - Swipeable: the bottom status bar scrolls left/right so every item is reachable (CSS injected into the IDE page, no extra UI).
 - Taller: `build-engine` has an input `statusbar_height` (default 30, VS Code's own is 22). It patches the Code-OSS source so VS Code's
   layout stays correct. It fails fast (before the long build) if the source no longer matches; set it to 0 to skip the patch.
+
+## Keyboard
+Volume-down toggles the soft keyboard while the IDE is on screen (volume-up and all other screens keep normal volume behaviour).
