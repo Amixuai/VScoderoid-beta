@@ -192,7 +192,7 @@ class MainActivity : ComponentActivity() {
         webPane.visibility = View.VISIBLE
         if (loadedToken != IdeService.token) {
             loadedToken = IdeService.token
-            web.loadUrl("http://127.0.0.1:${Config.IDE_PORT}/?tkn=${IdeService.token}&folder=/workspace")
+            web.loadUrl("http://127.0.0.1:${Config.IDE_PORT}/?tkn=${IdeService.token}&folder=/workspace&sbh=${Config.STATUSBAR_PX}")
         }
     }
 

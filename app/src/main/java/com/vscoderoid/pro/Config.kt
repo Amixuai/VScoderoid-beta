@@ -6,6 +6,7 @@ object Config {
         "https://github.com/Amixuai/VScoderoid-beta/releases/download/rootfs-trixie/"
     const val ROOTFS_ARCHIVE = "rootfs.tar.xz"
     const val IDE_PORT = 8765
+    const val STATUSBAR_PX = 33     // VS Code default is 22; +50%. Read by the engine via the ?sbh= URL parameter
     const val PREVIEW_PORT = 8766   // built-in static preview server (fallback when a dev server is unreachable)
     const val DEFAULT_WORKSPACE = "/storage/emulated/0/.VScoderoid-pro"
     const val ENGINE_DIR = "/opt/vscoderoid/engine"

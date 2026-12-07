@@ -31,3 +31,5 @@ Logs on device: filesDir/logs/setup.log and ide.log.
 Known open question: why Live Server on 127.0.0.1:5500 resets inside PRoot is not diagnosed (no server log available). The fallback makes previews work regardless.
 | 26 | Status bar swipes left/right and shows all items | UNTESTED |
 | 27 | Taller status bar (needs a new build-engine run with statusbar_height) | UNTESTED |
+| 28 | Status bar shows ALL items again and swipes (CSS reproduced and verified in headless Chromium on a mock DOM, not on the real VS Code) | PARTLY CHECKED |
+| 29 | Status bar height 33 via ?sbh= (needs one more build-engine run) | UNTESTED |

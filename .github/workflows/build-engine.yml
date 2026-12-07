@@ -10,9 +10,9 @@ on:
         required: true
         default: "1.96.4"
       statusbar_height:
-        description: "Status bar height in px (VS Code default is 22; 0 = leave unchanged)"
+        description: "Default status bar height in px (VS Code default is 22; 0 = leave unchanged). The app overrides it at runtime."
         required: true
-        default: "30"
+        default: "33"
 permissions:
   contents: write
   actions: write
@@ -30,7 +30,7 @@ jobs:
         run: git clone --depth 1 --branch "$TAG" https://github.com/microsoft/vscode.git vscode
       - uses: actions/setup-node@v4
         with: { node-version-file: vscode/.nvmrc }
-      - name: Taller status bar (layout-safe patch of the Code-OSS source)
+      - name: Taller status bar (layout-safe patch of the Code-OSS source; height is read from the page URL ?sbh=)
         working-directory: vscode
         run: |
           H="${{ inputs.statusbar_height }}"
@@ -40,9 +40,11 @@ jobs:
           [ -n "$TS" ] && [ -n "$CSS" ] || { echo "::error::status bar sources not found for this tag"; exit 1; }
           grep -nE '= 22;' "$TS" || { echo "::error::no '= 22;' height in $TS - patch must be updated for this VS Code version (or set statusbar_height to 0)"; exit 1; }
           grep -n '22px' "$CSS" || { echo "::error::no 22px in $CSS - patch must be updated for this VS Code version"; exit 1; }
-          sed -i -E "s/= 22;/= ${H};/g" "$TS"
-          sed -i -E "s/\b22px/${H}px/g" "$CSS"
+          # height = ?sbh=<px> from the URL (the Android app passes it), else the default below. No rebuild needed to change it later.
+          sed -i -E "s#= 22;#= (parseInt(new URLSearchParams(globalThis.location?.search ?? '').get('sbh') ?? '', 10) || ${H});#g" "$TS"
+          sed -i -E "s/\\b22px/var(--sbh, ${H}px)/g" "$CSS"
           git diff --stat
+          git diff -U0 | grep '^[+-]' | head -30
       - name: Open VSX as extension gallery (Code-OSS builds may not use Microsoft's marketplace)
         working-directory: vscode
         run: |
