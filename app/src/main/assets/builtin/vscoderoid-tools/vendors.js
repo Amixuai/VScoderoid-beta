@@ -1,0 +1,112 @@
+'use strict';
+/**
+ * Official ARM64 install routes for software that Debian's archive does not (or only very old) provide.
+ * Every route: official URL -> published sha256 (or the vendor installer that verifies it) -> /usr/local/lib/vscoderoid/<id>
+ * -> symlinks in /usr/local/bin (so the terminal sees it at once). Nothing is installed if the checksum is missing or wrong.
+ */
+const https = require('https');
+const fs = require('fs');
+const crypto = require('crypto');
+const path = require('path');
+
+const ROOT = process.env.VSC_VENDOR_ROOT || '/usr/local/lib/vscoderoid';
+const BIN = process.env.VSC_BIN_DIR || '/usr/local/bin';
+const DL = process.env.VSC_DL_DIR || '/root/.vscoderoid/downloads';
+const UA = { 'User-Agent': 'vscoderoid-tools', Accept: '*/*' };
+
+function get(url, opts, depth) {
+  opts = opts || {}; depth = depth || 0;
+  return new Promise((resolve, reject) => {
+    if (depth > 6) return reject(new Error('Too many redirects: ' + url));
+    const req = https.get(url, { headers: Object.assign({}, UA, opts.headers || {}) }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume(); return resolve(get(new URL(res.headers.location, url).toString(), opts, depth + 1));
+      }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode + ' for ' + url)); }
+      resolve(res);
+    });
+    req.setTimeout(30000, () => req.destroy(new Error('Timeout: ' + url)));
+    req.on('error', reject);
+  });
+}
+async function text(url, opts) {
+  const res = await get(url, opts);
+  return new Promise((ok, bad) => { let s = ''; res.on('data', (d) => (s += d)); res.on('end', () => ok(s)); res.on('error', bad); });
+}
+async function json(url, opts) { return JSON.parse(await text(url, opts)); }
+
+/** Streams to disk, hashing on the fly. onProgress(done, total|0). */
+async function download(url, dest, onProgress) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const res = await get(url);
+  const total = parseInt(res.headers['content-length'] || '0', 10);
+  const hash = crypto.createHash('sha256'); let done = 0;
+  await new Promise((ok, bad) => {
+    const out = fs.createWriteStream(dest);
+    res.on('data', (d) => { hash.update(d); done += d.length; onProgress && onProgress(done, total); });
+    res.on('error', bad); out.on('error', bad); out.on('finish', ok); res.pipe(out);
+  });
+  return { sha256: hash.digest('hex'), bytes: done };
+}
+
+const sha = (s) => { const m = /\b([0-9a-fA-F]{64})\b/.exec(s || ''); return m ? m[1].toLowerCase() : null; };
+const shaFor = (s, file) => { for (const l of String(s).split('\n')) if (l.includes(file) && sha(l)) return sha(l); return null; };
+
+// ---- resolvers: return {version, url, sha256, kind: 'zip'|'tgz', strip} ---------------------------------------------------
+const V = {
+  dart: {
+    bins: [{ name: 'dart', rel: 'bin/dart' }], needs: ['unzip'],
+    async resolve() {
+      const v = (await json('https://storage.googleapis.com/dart-archive/channels/stable/release/latest/VERSION')).version;
+      const url = 'https://storage.googleapis.com/dart-archive/channels/stable/release/' + v + '/sdk/dartsdk-linux-arm64-release.zip';
+      const s = sha(await text(url + '.sha256sum'));
+      if (!s) throw new Error('Dart publishes no checksum for this build');
+      return { version: v, url, sha256: s, kind: 'zip', strip: 1 };
+    }
+  },
+  powershell: {
+    bins: [{ name: 'pwsh', rel: 'pwsh' }], needs: [], libs: true,
+    async resolve() {
+      const r = await json('https://api.github.com/repos/PowerShell/PowerShell/releases/latest');
+      const ver = r.tag_name.replace(/^v/, ''); const file = 'powershell-' + ver + '-linux-arm64.tar.gz';
+      const a = r.assets.find((x) => x.name === file), h = r.assets.find((x) => x.name === 'hashes.sha256');
+      if (!a || !h) throw new Error('Release ' + ver + ' has no linux-arm64 archive or checksum file');
+      const s = shaFor(await text(h.browser_download_url), file);
+      if (!s) throw new Error('No checksum for ' + file);
+      return { version: ver, url: a.browser_download_url, sha256: s, kind: 'tgz', strip: 0, chmod: ['pwsh'] };
+    }
+  },
+  julia: {
+    bins: [{ name: 'julia', rel: 'bin/julia' }], needs: [],
+    async resolve() {
+      const all = await json('https://julialang-s3.julialang.org/bin/versions.json');
+      const cmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
+      const vs = Object.keys(all).filter((k) => all[k].stable && /^\d+\.\d+\.\d+$/.test(k)).sort(cmp).reverse();
+      for (const v of vs) {
+        const f = (all[v].files || []).find((x) => x.triplet === 'aarch64-linux-gnu' && x.kind === 'archive' && /\.tar\.gz$/.test(x.url));
+        if (f && f.sha256) return { version: v, url: f.url, sha256: f.sha256.toLowerCase(), kind: 'tgz', strip: 1 };
+      }
+      throw new Error('No stable Julia release for aarch64-linux-gnu found');
+    }
+  },
+  kotlin: {
+    bins: [{ name: 'kotlinc', rel: 'bin/kotlinc' }, { name: 'kotlin', rel: 'bin/kotlin' }], needs: ['unzip'],
+    async resolve() {
+      const r = await json('https://api.github.com/repos/JetBrains/kotlin/releases/latest');
+      const ver = r.tag_name.replace(/^v/, ''); const file = 'kotlin-compiler-' + ver + '.zip';
+      const a = r.assets.find((x) => x.name === file), h = r.assets.find((x) => x.name === file + '.sha256');
+      if (!a || !h) throw new Error('Kotlin ' + ver + ' publishes no checksum for the compiler archive');
+      const s = sha(await text(h.browser_download_url));
+      if (!s) throw new Error('Unreadable checksum for ' + file);
+      return { version: ver, url: a.browser_download_url, sha256: s, kind: 'zip', strip: 1 };
+    }
+  },
+  // Microsoft's own installer script: downloads from Microsoft's CDN and verifies the archive checksum itself.
+  dotnet: { bins: [{ name: 'dotnet', rel: 'dotnet' }], needs: [], libs: true, script: true }
+};
+
+function dirOf(id) { return path.join(ROOT, id); }
+function linksOf(id) { return V[id].bins.map((b) => path.join(BIN, b.name)); }
+const isVendor = (id) => !!V[id];
+
+module.exports = { V, isVendor, get, text, json, download, dirOf, linksOf, ROOT, BIN, DL };

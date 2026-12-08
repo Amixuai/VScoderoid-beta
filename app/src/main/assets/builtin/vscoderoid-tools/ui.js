@@ -41,6 +41,14 @@ button{font-family:inherit;font-size:14px;cursor:pointer;border-radius:4px;borde
 .det{font-size:12px;opacity:.85;margin-top:8px;white-space:pre-wrap;word-break:break-word;font-family:var(--vscode-editor-font-family,monospace)}
 .spin{display:inline-block;width:12px;height:12px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes s{to{transform:rotate(360deg)}}
+#banner{display:none;margin:10px 0;padding:10px 12px;border-radius:6px;background:#5d4037;color:#fff;font-size:13px}
+.pbar{height:6px;border-radius:3px;background:var(--vscode-panel-border,#444);overflow:hidden;margin-top:8px}
+.pbar i{display:block;height:100%;background:#42a5f5;transition:width .3s}
+.pbar.ind i{width:35%;animation:ind 1.2s ease-in-out infinite}
+@keyframes ind{0%{margin-left:-35%}100%{margin-left:100%}}
+.ptxt{font-size:12px;opacity:.85;margin-top:5px;word-break:break-word}
+.last{font-size:11px;opacity:.6;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--vscode-editor-font-family,monospace)}
+.b-waiting{background:#546e7a}
 #log{display:none;position:fixed;left:0;right:0;bottom:0;max-height:42vh;background:var(--vscode-editorWidget-background,#252526);border-top:1px solid var(--vscode-panel-border,#555);padding:8px 12px;z-index:5}
 #log pre{margin:6px 0 0;overflow:auto;max-height:30vh;font-size:12px;white-space:pre-wrap;word-break:break-word}
 #modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9;align-items:center;justify-content:center;padding:18px}
@@ -54,18 +62,17 @@ const BODY = `
 <div class="row"><input id="q" class="search" placeholder="Search languages, databases and tools..." autocomplete="off">
 <button id="refresh" class="secondary icon" title="Refresh">&#x21bb;</button></div>
 <div class="tabs"><button class="tab on" data-g="lang">Programming Languages</button><button class="tab" data-g="db">Databases</button><button class="tab" data-g="tool">Development Tools</button></div>
-<div class="meta" id="meta"></div>
+<div id="banner"></div><div class="meta" id="meta"></div>
 <div id="list"></div>
 <div class="meta">Same Debian environment as the terminal. Anything you install in the terminal appears here automatically.
 <a href="#" id="lists" style="color:var(--vscode-textLink-foreground)">Update package lists</a> &middot;
 <a href="#" id="term" style="color:var(--vscode-textLink-foreground)">Open terminal</a></div>
-<div id="log"><div class="row"><b id="logt" style="flex:1">Log</b><button id="logx" class="secondary">Close</button></div><pre id="logp"></pre></div>
 <div id="modal"><div class="box" id="mbox"></div></div>`;
 
 const CLIENT = `
 (function(){
 var vs = acquireVsCodeApi();
-var S = {tools:[], icons:{}, checking:true, busy:null, ts:0, cached:false}, group='lang', open={}, term='', details={};
+var S = {tools:[], icons:{}, checking:true, jobs:{}, ts:0, cached:false, banner:'', local:{}, last:{}}, group='lang', open={}, term='', details={};
 function $(i){return document.getElementById(i)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function lum(h){var n=parseInt(h,16),r=n>>16,g=n>>8&255,b=n&255;return .299*r+.587*g+.114*b}
@@ -76,35 +83,62 @@ function logo(t){
   var c=0;for(var i=0;i<t.name.length;i++)c=(c*31+t.name.charCodeAt(i))%360;
   return '<div class="ini" style="background:hsl('+c+',45%,38%)">'+esc(t.name.slice(0,2))+'</div>';
 }
+function fmtB(n){if(n==null)return '?';var u=['B','KB','MB','GB'],i=0;while(n>=1000&&i<3){n/=1000;i++}return (i>1?n.toFixed(1):Math.round(n))+' '+u[i]}
+function fmtEta(s){if(s==null)return 'Calculating';s=Math.round(s);return s<60?s+' s left':Math.floor(s/60)+' min '+(s%60)+' s left'}
+var PHASE={preparing:'Preparing',downloading:'Downloading',installing:'Installing',verifying:'Verifying',recovering:'Repairing package manager',waiting:'Waiting'};
+function job(t){return S.jobs&&S.jobs[t.id]}
 function badge(t){
-  var busy=S.busy&&S.busy.id===t.id;
-  if(busy)return '<span class="badge b-installing"><span class="spin"></span>'+esc(S.busy.label)+'</span>';
-  if(t.failed)return '<span class="badge b-failed">Failed</span>';
-  var m={ready:['b-ready','&#10003; Ready'],installed:['b-installed','Installed'],update:['b-update','Update available'],repair:['b-repair','Needs repair'],unsupported:['b-unsupported','Unsupported']}[t.status];
+  var j=job(t);
+  if(j&&j.state==='waiting')return '<span class="badge b-waiting">Waiting'+(j.position?' ('+j.position+')':'')+'</span>';
+  if(j)return '<span class="badge b-installing"><span class="spin"></span>'+esc(PHASE[j.phase]||'Working')+'</span>';
+  if(t.failed)return '<span class="badge b-failed">Installation failed</span>';
+  var m={ready:['b-ready','&#10003; Ready'],installed:['b-installed','Verifying...'],update:['b-update','Update available'],repair:['b-repair','Needs repair'],unsupported:['b-unsupported','Unsupported']}[t.status];
   return m?'<span class="badge '+m[0]+'">'+m[1]+'</span>':'';
 }
-function actions(t){
-  var b=S.busy; var dis=b?' disabled':'';
-  var a=[];
-  if(t.status==='not_installed'||t.failed&&t.status==='not_installed')a.push('<button class="primary" data-a="install" data-id="'+t.id+'"'+dis+'>Install</button>');
-  if(t.status==='update')a.push('<button class="primary" data-a="update" data-id="'+t.id+'"'+dis+'>Update</button>');
-  if(t.status==='repair')a.push('<button class="primary" data-a="repair" data-id="'+t.id+'"'+dis+'>Repair</button>');
-  if(t.status==='ready'||t.status==='update'||t.status==='installed'||t.status==='repair'){
-    if(!t.base&&t.status!=='installed')a.push('<button class="danger" data-a="uninstall" data-id="'+t.id+'"'+dis+'>Uninstall</button>');
-  }
-  a.push('<button class="secondary" data-a="details" data-id="'+t.id+'">Details</button>');
-  return a.join('');
+/* ONE primary action per tool, shown on the right. Locked as soon as it is tapped. */
+function primary(t){
+  if(job(t)||S.local[t.id])return null;
+  if(t.failed)return {a:t.failed.kind==='uninstall'?'uninstall':'install',l:'Retry'};
+  if(t.status==='not_installed')return {a:'install',l:'Install'};
+  if(t.status==='update')return {a:'update',l:'Update'};
+  if(t.status==='repair')return {a:'repair',l:'Repair'};
+  return null;
+}
+function progressHtml(t){
+  var j=job(t); if(!j)return '';
+  if(j.state==='waiting')return '<div class="ptxt">Waiting for the running installation to finish...</div>'+'<div class="acts"><button class="secondary" data-a="cancel" data-id="'+t.id+'">Cancel</button></div>';
+  var pct=j.percent, bar=pct==null?'<div class="pbar ind"><i></i></div>':'<div class="pbar"><i style="width:'+pct.toFixed(1)+'%"></i></div>';
+  var txt=[PHASE[j.phase]||'Working'];
+  if(j.phase==='downloading'){
+    txt=['Downloading '+fmtB(j.done)+(j.total?' / '+fmtB(j.total):'')];
+    txt.push(j.percent!=null?Math.floor(j.percent)+'%':'Unknown size');
+    txt.push(j.speed!=null?(fmtB(j.speed)+'/s'):'Calculating speed');
+    txt.push(fmtEta(j.eta));
+  } else if(j.phase==='installing'){ txt=['Installing'+(j.percent!=null?' '+Math.floor(j.percent)+'%':'')]; if(j.text)txt.push(j.text); }
+  else if(j.text){ txt.push(j.text); }
+  var last=S.last[t.id]?'<div class="last">'+esc(S.last[t.id])+'</div>':'';
+  return bar+'<div class="ptxt">'+esc(txt.join(' \u00b7 '))+'</div>'+last;
 }
 function card(t){
   var arch=(t.status==='ready'||t.status==='update')&&t.arch==='arm64'?'<span class="tag">arm64</span>':'';
-  var needs=(t.status==='not_installed'&&t.missingDeps&&t.missingDeps.length)?'<div class="warn">&#9888; Requires '+esc(t.missingDeps.map(function(d){return d.name}).join(', '))+'</div>':'';
-  var quick=(t.status==='not_installed'&&!(S.busy&&S.busy.id===t.id))?'<button class="primary" data-a="install" data-id="'+t.id+'"'+(S.busy?' disabled':'')+'>Install</button>':badge(t);
-  if(t.status==='update'&&!(S.busy&&S.busy.id===t.id))quick=badge(t);
-  var reason=(t.status==='unsupported'||t.status==='repair')&&t.reason?'<div class="reason">'+esc(t.reason)+'</div>':'';
-  if(t.failed)reason='<div class="reason" style="color:#ef9a9a">'+esc(t.failed)+'</div>';
-  var det=open[t.id]?('<div class="acts">'+actions(t)+'</div>'+(details[t.id]?'<div class="det">'+esc(details[t.id])+'</div>':'')+(t.note?'<div class="reason">'+esc(t.note)+'</div>':'')):'';
+  var needs=(t.status==='not_installed'&&t.missingDeps&&t.missingDeps.length&&!job(t))?'<div class="warn">&#9888; Requires '+esc(t.missingDeps.map(function(d){return d.name}).join(', '))+'</div>':'';
+  var p=primary(t);
+  var right=p?'<button class="primary" data-a="'+p.a+'" data-id="'+t.id+'">'+p.l+'</button>':badge(t);
+  if(p&&t.failed)right='<span class="badge b-failed">Installation failed</span><button class="primary" data-a="'+p.a+'" data-id="'+t.id+'">'+p.l+'</button>';
+  if(S.local[t.id]&&!job(t))right='<span class="badge b-waiting">Starting...</span>';
+  var reason='';
+  if(t.failed)reason='<div class="reason" style="color:#ef9a9a">'+esc(t.failed.message.split('\\n').slice(-3).join(' '))+'</div>';
+  else if((t.status==='unsupported'||t.status==='repair')&&t.reason)reason='<div class="reason">'+esc(t.reason)+'</div>';
+  else if(t.note&&t.status==='not_installed')reason='<div class="reason">'+esc(t.note)+'</div>';
+  var more='';
+  if(open[t.id]){
+    var b=['<button class="secondary" data-a="details" data-id="'+t.id+'">Details</button>'];
+    if(!job(t)&&(t.status==='ready'||t.status==='update')&&t.method!=='apt')b.push('<button class="secondary" data-a="update" data-id="'+t.id+'">Check for update</button>');
+    if(!job(t)&&!t.base&&(t.status==='ready'||t.status==='update'||t.status==='repair'))b.push('<button class="danger" data-a="uninstall" data-id="'+t.id+'">Uninstall</button>');
+    more='<div class="acts">'+b.join('')+'</div>'+(details[t.id]?'<div class="det">'+esc(details[t.id])+'</div>':'')+(t.note&&t.status!=='not_installed'?'<div class="reason">'+esc(t.note)+'</div>':'');
+  }
   return '<div class="card" data-open="'+t.id+'"><div class="logo">'+logo(t)+'</div><div class="main"><div class="top"><span class="name">'+esc(t.name)+'</span>'+arch+'</div>'+
-    '<div class="desc">'+esc(t.desc)+'</div>'+reason+det+'</div><div class="right">'+(t.version?'<div class="ver">v'+esc(t.version)+'</div>':'')+quick+needs+'</div></div>';
+    '<div class="desc">'+esc(t.desc)+'</div>'+reason+progressHtml(t)+more+'</div><div class="right">'+(t.version?'<div class="ver">v'+esc(t.version)+'</div>':'')+right+needs+'</div></div>';
 }
 function render(){
   var q=term.toLowerCase();
@@ -112,8 +146,9 @@ function render(){
   var all=S.tools.filter(function(t){return !q||(t.name+' '+t.desc).toLowerCase().indexOf(q)>=0});
   if(q&&!rows.length&&all.length){rows=all}
   $('list').innerHTML=rows.map(card).join('')||'<div class="meta">Nothing found.</div>';
-  var ts=S.ts?new Date(S.ts).toLocaleTimeString():'';
-  $('meta').textContent=(S.checking?'Checking the installed software'+(S.cached?' (showing last known state)':'')+'...':'Checked '+ts);
+  var ts=S.ts?new Date(S.ts).toLocaleTimeString():'', n=Object.keys(S.jobs||{}).length;
+  $('meta').textContent=(S.checking?'Checking the installed software'+(S.cached?' (showing last known state)':'')+'...':'Checked '+ts)+(n?'  \u00b7  '+n+' operation'+(n>1?'s':'')+' in the queue':'');
+  var bn=$('banner'); bn.style.display=S.banner?'block':'none'; bn.textContent=S.banner||'';
 }
 function toast(t,k){var e=$('toast');e.textContent=t;e.style.background=k==='err'?'#b71c1c':k==='warn'?'#e65100':'#2e7d32';e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(function(){e.style.display='none'},k==='err'?9000:4500)}
 function modal(html,onOk,okText,danger){
@@ -126,6 +161,7 @@ $('list').addEventListener('click',function(e){
   var b=e.target.closest('button[data-a]');
   if(b){e.stopPropagation();var a=b.getAttribute('data-a'),id=b.getAttribute('data-id');
     if(a==='details'){open[id]=true;vs.postMessage({type:'details',id:id});return}
+    if(a==='install'||a==='repair'||a==='update'||a==='uninstall'){S.local[id]=true;render()}
     vs.postMessage({type:a,id:id});return}
   var c=e.target.closest('[data-open]'); if(c){var id2=c.getAttribute('data-open');open[id2]=!open[id2];render()}
 });
@@ -134,19 +170,18 @@ $('q').oninput=function(){term=this.value;render()};
 $('refresh').onclick=function(){vs.postMessage({type:'refresh'})};
 $('lists').onclick=function(e){e.preventDefault();vs.postMessage({type:'updateLists'})};
 $('term').onclick=function(e){e.preventDefault();vs.postMessage({type:'terminal'})};
-$('logx').onclick=function(){$('log').style.display='none'};
 window.addEventListener('message',function(ev){
   var m=ev.data;
-  if(m.type==='state'){S.tools=m.tools;S.checking=m.checking;S.busy=m.busy;S.ts=m.ts;S.cached=m.cached;if(m.icons)S.icons=m.icons;render()}
+  if(m.type==='state'){S.tools=m.tools;S.checking=m.checking;S.jobs=m.jobs||{};S.ts=m.ts;S.cached=m.cached;S.banner=m.banner||'';if(m.icons)S.icons=m.icons;Object.keys(S.local).forEach(function(k){if(S.jobs[k])delete S.local[k]});render()}
   else if(m.type==='logStart'){$('logt').textContent=m.title;$('logp').textContent='';$('log').style.display='block'}
   else if(m.type==='log'){var p=$('logp');p.textContent+=m.line+'\\n';p.scrollTop=p.scrollHeight}
-  else if(m.type==='toast'){toast(m.text,m.kind)}
+  else if(m.type==='toast'){S.local={};toast(m.text,m.kind);render()}
   else if(m.type==='details'){var d=m.d;details[d.id]=[
     'Status: '+d.status+(d.version?'  Version: '+d.version:''),
     d.path?'Program: '+d.path+(d.realpath&&d.realpath!==d.path?' -> '+d.realpath:''):'Program: not found',
     d.arch?'Architecture: '+d.arch:'', d.source?'Installed by: '+d.source:'',
     'Packages: '+d.pkgs.join(', '),'Terminal equivalent: '+d.terminalEquivalent,
-    d.verifyOut?'Check output: '+d.verifyOut:''].filter(Boolean).join('\\n');open[d.id]=true;render()}
+    d.verifyOut?'Check output: '+d.verifyOut:'',(d.log&&d.log.length)?'\\nLast operation log:\\n'+d.log.join('\\n'):''].filter(Boolean).join('\\n');open[d.id]=true;render()}
   else if(m.type==='confirm'){
     if(m.kind==='deps'){var names=m.deps.map(function(x){return esc(x.name)}).join(', ');
       modal('<b>'+esc(m.name)+' needs '+names+'</b><p>'+names+' is not installed yet. Install it first, then '+esc(m.name)+'?</p>',function(){vs.postMessage({type:'install',id:m.id,withDeps:true})},'Install both',false)}

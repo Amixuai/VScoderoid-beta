@@ -55,3 +55,19 @@ NOT done (needs the phone): everything below.
 | T8 | `npm i -g typescript`, `cargo install`, `go install` in terminal -> detected | UNTESTED |
 | T9 | Built-in extension is picked up by the engine (toolbox icon appears) | UNTESTED - biggest risk |
 | T10 | PostgreSQL/MariaDB install under PRoot | UNTESTED |
+
+## Installer fix round (dpkg interrupted / queue / progress)
+Run on a development machine against a MOCK apt/dpkg (x86 sandbox, NOT the phone). Verified there:
+interrupted dpkg is recovered before the first install (`dpkg --configure -a`, then `apt-get -f install`), two installs started together run one after the other
+(second shows Waiting, zero lock collisions, never two running), a duplicate tap is ignored, a failed install ends with the real error and no stuck "Installing",
+a foreign apt/dpkg process is waited for and never killed, download progress reports MB / total / speed / percent / ETA, UI shows one primary button.
+NOT verified on the phone: the real apt on Debian 13 under PRoot, the real cause of the original interrupted state, any real download.
+
+| # | Test on the phone | Status |
+|---|------|--------|
+| I1 | Install Java: recovery log appears, then install succeeds | UNTESTED |
+| I2 | Install Node.js right after Java: no dpkg error | UNTESTED |
+| I3 | Tap Install on two tools quickly: second shows Waiting | UNTESTED |
+| I4 | Python, Java, Node.js, TypeScript, GCC, G++, Go, PHP, Ruby, Rust, Git, CMake, Ninja each installed and run in terminal | UNTESTED |
+| I5 | Dart, PowerShell, .NET (C#), Julia, Kotlin official installers | UNTESTED (never run against the real servers) |
+| I6 | Kill the app during an install, reopen, install again: recovers | UNTESTED |

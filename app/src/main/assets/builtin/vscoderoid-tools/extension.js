@@ -6,101 +6,118 @@ const path = require('path');
 const engine = require('./engine');
 const ui = require('./ui');
 
-let panel = null, sidebar = null, ctxRef = null, poller = null;
+let panel = null, ctxRef = null, poller = null;
 let tools = [], icons = {}, checking = true, cached = false, ts = 0;
-let busy = null, refreshing = false, pending = false, lastFp = '', debounce = null;
-const failures = new Map();
+let refreshing = false, pending = false, lastFp = '', debounce = null, banner = '';
+const failures = new Map();            // id -> {kind, message}
 
-function loadIcons(ctx) {
-  try { icons = JSON.parse(fs.readFileSync(path.join(ctx.extensionPath, 'icons.json'), 'utf8')); } catch (e) { icons = {}; }
-}
-function view() {
-  return tools.map((t) => Object.assign({}, t, { failed: failures.has(t.id) && t.status !== 'ready' && t.status !== 'update' ? failures.get(t.id) : null }));
-}
+function loadIcons(ctx) { try { icons = JSON.parse(fs.readFileSync(path.join(ctx.extensionPath, 'icons.json'), 'utf8')); } catch (e) { icons = {}; } }
 function post(msg) { if (panel) panel.webview.postMessage(msg); }
+function view() {
+  const jobs = engine.jobsView();
+  return tools.map((t) => {
+    const f = failures.get(t.id);
+    const live = t.status === 'ready' || t.status === 'update';
+    return Object.assign({}, t, { failed: f && !live && !jobs[t.id] ? f : null });
+  });
+}
 function pushState(withIcons) {
-  post({ type: 'state', tools: view(), checking, busy, ts, cached, icons: withIcons ? icons : undefined });
+  post({ type: 'state', tools: view(), checking, jobs: engine.jobsView(), ts, cached, banner, icons: withIcons ? icons : undefined });
 }
 
 // A refresh always inspects the real system. The cache only paints the first frame and is replaced as soon as detection answers.
 async function refresh(force) {
   const fp = engine.fingerprint();
   if (!force && ts && !cached && fp === lastFp) { pushState(); return; }
-  if (refreshing) { pending = true; return; }
+  if (refreshing) { pending = true; pushState(); return; }
   refreshing = true; checking = true; lastFp = fp; pushState();
   try {
     const list = await engine.detectAll((partial) => { tools = partial; cached = false; pushState(); });
     tools = list; cached = false; ts = Date.now();
     for (const t of tools) if (t.status === 'ready' || t.status === 'update') failures.delete(t.id);
-    if (ctxRef) ctxRef.globalState.update('tools.cache', tools.map((t) => ({ id: t.id, group: t.group, name: t.name, desc: t.desc, icon: t.icon, status: t.status, version: t.version, arch: t.arch, requires: t.requires, missingDeps: t.missingDeps, pkgs: t.pkgs, base: t.base, reason: t.reason, note: t.note })));
-  } catch (e) {
-    post({ type: 'toast', text: 'Detection failed: ' + (e && e.message), kind: 'err' });
-  }
+    if (ctxRef) ctxRef.globalState.update('tools.cache', tools.map((t) => ({ id: t.id, group: t.group, name: t.name, desc: t.desc, icon: t.icon, status: t.status, version: t.version, arch: t.arch, requires: t.requires, missingDeps: t.missingDeps, pkgs: t.pkgs, base: t.base, reason: t.reason, note: t.note, method: t.method })));
+  } catch (e) { post({ type: 'toast', text: 'Detection failed: ' + (e && e.message), kind: 'err' }); }
   checking = false; refreshing = false; pushState();
   if (pending) { pending = false; refresh(true); }
 }
 function scheduleRefresh(ms) { clearTimeout(debounce); debounce = setTimeout(() => refresh(true), ms || 1200); }
-
 function startPolling() {
   stopPolling();
   // Only while the manager is visible: one stat() round every few seconds, a full check only when something changed.
-  poller = setInterval(() => { if (!busy && engine.fingerprint() !== lastFp) refresh(true); }, 4000);
+  poller = setInterval(() => { if (!Object.keys(engine.jobsView()).length && engine.fingerprint() !== lastFp) refresh(true); }, 4000);
 }
 function stopPolling() { if (poller) clearInterval(poller); poller = null; }
 
-async function runOp(kind, id, opts) {
-  if (busy) { post({ type: 'toast', text: 'Another operation is running. Please wait.', kind: 'warn' }); return; }
+async function checkHealth() {
+  const op = engine.interruptedOperation();
+  const st = await engine.dpkgState();
+  banner = '';
+  if (op && !engine.aptProcs().length) banner = 'An earlier installation (' + op.kind + ' ' + op.id + ') was interrupted. The package manager is checked and repaired automatically before the next install.';
+  else if (!st.ok) banner = 'The package manager reports an unfinished installation. It is repaired automatically (safely) before the next install.';
+  pushState();
+}
+
+function submit(kind, id, opts) {
   const t = engine.CATALOG.find((x) => x.id === id);
-  const label = { install: 'Installing', repair: 'Repairing', update: 'Updating', uninstall: 'Removing', updateLists: 'Updating lists' }[kind];
-  const name = t ? t.name : 'package lists';
-  busy = { id: id || '*', kind, label }; pushState();
-  post({ type: 'logStart', title: label + ' ' + name });
-  const log = (l) => post({ type: 'log', line: l });
-  let res;
-  try { res = await engine[kind](id, opts, log); } catch (e) { res = { ok: false, message: String((e && e.message) || e) }; }
-  busy = null;
-  if (res.needsDeps) {
-    post({ type: 'confirm', kind: 'deps', id, name, deps: res.needsDeps });
-  } else if (res.confirm) {
-    post({ type: 'confirm', kind: 'remove', id, name, packages: res.confirm.packages, affected: res.confirm.affected });
-  } else if (res.ok) {
-    failures.delete(id);
-    post({ type: 'toast', text: res.message, kind: 'ok' });
-  } else {
-    failures.set(id, (res.message || 'failed').split('\n').slice(-2).join(' '));
-    post({ type: 'toast', text: name + ': ' + (res.message || 'failed').split('\n').slice(-2).join(' '), kind: 'err' });
+  const name = t ? t.name : 'Package lists';
+  const r = engine.submit(kind, id, opts, (res) => {
+    if (res && res.needsDeps) { post({ type: 'confirm', kind: 'deps', id, name, deps: res.needsDeps }); }
+    else if (res && res.ok) { failures.delete(id); post({ type: 'toast', text: res.message, kind: 'ok' }); }
+    else {
+      const msg = (res && res.message) || 'failed';
+      failures.set(id, { kind, message: msg });
+      post({ type: 'toast', text: name + ': ' + msg.split('\n').slice(-2).join(' '), kind: 'err' });
+    }
+    banner = '';
+    refresh(true);
+  });
+  if (r.duplicate) post({ type: 'toast', text: name + ' is already queued or running.', kind: 'warn' });
+  pushState();
+}
+
+async function handle(m) {
+  switch (m.type) {
+    case 'ready': pushState(true); refresh(false); checkHealth(); break;
+    case 'refresh': refresh(true); checkHealth(); break;
+    case 'terminal': vscode.window.createTerminal().show(); break;
+    case 'cancel': engine.cancel(m.id); pushState(); break;
+    case 'details': { const d = await engine.details(m.id); post({ type: 'details', d }); break; }
+    case 'install': {
+      if (!m.withDeps) {
+        const plan = await engine.planInstall(m.id);
+        if (plan.already) { post({ type: 'toast', text: plan.message, kind: 'ok' }); refresh(true); return; }
+        if (plan.unsupported) { post({ type: 'toast', text: plan.message, kind: 'warn' }); return; }
+        if (plan.needsDeps) { const t = engine.CATALOG.find((x) => x.id === m.id); post({ type: 'confirm', kind: 'deps', id: m.id, name: t.name, deps: plan.needsDeps }); return; }
+      }
+      failures.delete(m.id); submit('install', m.id, { withDeps: !!m.withDeps }); break;
+    }
+    case 'repair': case 'update': failures.delete(m.id); submit(m.type, m.id, {}); break;
+    case 'uninstall': {
+      if (!m.confirmed) {
+        const p = await engine.previewUninstall(m.id);
+        if (p.blocked) post({ type: 'toast', text: p.blocked, kind: 'warn' });
+        else post({ type: 'confirm', kind: 'remove', id: m.id, name: p.confirm.name, packages: p.confirm.packages, affected: p.confirm.affected });
+        return;
+      }
+      submit('uninstall', m.id, { confirmed: true }); break;
+    }
+    case 'updateLists': submit('updateLists', null, {}); break;
   }
-  await refresh(true);
 }
 
 function resolve(webview, ctx) {
   loadIcons(ctx);
-  const nonce = crypto.randomBytes(16).toString('hex');
   webview.options = { enableScripts: true };
-  webview.html = ui.html(nonce, webview.cspSource);
-  webview.onDidReceiveMessage(async (m) => {
-    switch (m.type) {
-      case 'ready': pushState(true); refresh(false); break;
-      case 'refresh': refresh(true); break;
-      case 'terminal': vscode.window.createTerminal().show(); break;
-      case 'details': { const d = await engine.details(m.id); post({ type: 'details', d }); break; }
-      case 'install': case 'repair': case 'update': case 'uninstall':
-        runOp(m.type, m.id, { withDeps: !!m.withDeps, confirmed: !!m.confirmed }); break;
-      case 'updateLists': runOp('updateLists', '*', {}); break;
-    }
-  });
+  webview.html = ui.html(crypto.randomBytes(16).toString('hex'), webview.cspSource);
+  webview.onDidReceiveMessage((m) => { handle(m).catch((e) => post({ type: 'toast', text: String((e && e.message) || e), kind: 'err' })); });
 }
-
 function openPanel(ctx) {
   if (panel) { panel.reveal(); return; }
-  panel = vscode.window.createWebviewPanel('vscoderoid.tools', 'Tools & Runtimes', vscode.ViewColumn.Active,
-    { enableScripts: true, retainContextWhenHidden: true });
+  panel = vscode.window.createWebviewPanel('vscoderoid.tools', 'Tools & Runtimes', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
   panel.iconPath = vscode.Uri.file(path.join(ctx.extensionPath, 'media', 'toolbox.svg'));
   resolve(panel.webview, ctx);
   startPolling();
-  panel.onDidChangeViewState((e) => {
-    if (e.webviewPanel.visible) { startPolling(); refresh(false); } else stopPolling();
-  });
+  panel.onDidChangeViewState((e) => { if (e.webviewPanel.visible) { startPolling(); refresh(false); } else stopPolling(); });
   panel.onDidDispose(() => { panel = null; stopPolling(); });
 }
 
@@ -108,25 +125,22 @@ function activate(ctx) {
   ctxRef = ctx; loadIcons(ctx);
   const cache = ctx.globalState.get('tools.cache');
   if (Array.isArray(cache)) { tools = cache; cached = true; }
-
+  engine.onState(() => pushState());
+  engine.onLog((id, line) => post({ type: 'log', id, line }));
   ctx.subscriptions.push(
     vscode.commands.registerCommand('vscoderoid.tools.open', () => openPanel(ctx)),
     vscode.commands.registerCommand('vscoderoid.tools.refresh', () => refresh(true)),
     vscode.window.registerWebviewViewProvider('vscoderoid.tools.sidebar', {
       resolveWebviewView(v) {
-        sidebar = v;
         v.webview.options = { enableScripts: true };
-        v.webview.html = '<!DOCTYPE html><html><body style="font-family:sans-serif;padding:12px;color:var(--vscode-foreground)">' +
-          '<p>Tools &amp; Runtimes opens in the editor.</p></body></html>';
+        v.webview.html = '<!DOCTYPE html><html><body style="font-family:sans-serif;padding:12px;color:var(--vscode-foreground)"><p>Tools &amp; Runtimes opens in the editor.</p></body></html>';
         const open = () => { if (v.visible) vscode.commands.executeCommand('vscoderoid.tools.open'); };
         v.onDidChangeVisibility(open); open();
       }
     }),
     // terminal -> manager: any finished terminal command may have installed/removed/upgraded something
-    typeof vscode.window.onDidEndTerminalShellExecution === 'function'
-      ? vscode.window.onDidEndTerminalShellExecution(() => scheduleRefresh(1500)) : { dispose() {} },
+    typeof vscode.window.onDidEndTerminalShellExecution === 'function' ? vscode.window.onDidEndTerminalShellExecution(() => scheduleRefresh(1500)) : { dispose() {} },
     vscode.window.onDidCloseTerminal(() => scheduleRefresh(1500)),
-    // app resumed / user came back
     vscode.window.onDidChangeWindowState((s) => { if (s.focused && panel && panel.visible) refresh(false); })
   );
 }
