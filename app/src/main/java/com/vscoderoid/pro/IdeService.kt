@@ -102,6 +102,7 @@ class IdeService : Service() {
                 publish(Status.STARTING)
                 ws.ensure().onFailure { publish(Status.FAILED, it.message); return }
                 Scripts.install(this, paths)
+                Scripts.installBuiltinExtensions(this, paths)
                 token = newToken()
                 val pb = try { proot.command("exec ${Config.SCRIPTS_DIR}/start-ide.sh",
                     mapOf("VSC_PORT" to Config.IDE_PORT.toString())) }

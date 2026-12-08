@@ -35,3 +35,23 @@ Known open question: why Live Server on 127.0.0.1:5500 resets inside PRoot is no
 | 29 | Status bar height 33 via ?sbh= (needs one more build-engine run) | UNTESTED |
 | 30 | Status bar swipe (touch swipe + tap verified in headless Chromium on a mock page that blocks touches like VS Code; not yet on the real app) | PARTLY CHECKED |
 | 31 | Volume-down toggles keyboard | UNTESTED |
+
+## Tools & Runtimes (this round)
+Done on a development machine only (x86-64 Ubuntu sandbox, NOT Android): detection engine run against a real dpkg/apt system, parsers,
+dependency prompt (`yarn` -> Node.js), uninstall guards (`bash` refused, `build-essential/g++/gcc` preview), x86 binaries correctly flagged as not arm64,
+extension loaded with a fake VS Code API, webview rendered and clicked in headless Chromium, env script idempotence and sudo shim.
+
+NOT done (needs the phone): everything below.
+
+| # | Test (run on the phone) | Status |
+|---|------|--------|
+| T1 | Terminal `sudo apt install python3` -> manager shows Installed/Ready + version, no second Python | UNTESTED |
+| T2 | Manager Install Node.js -> terminal `node --version`, `npm --version` | UNTESTED |
+| T3 | Terminal `sudo apt remove python3` -> manager returns to Not Installed | UNTESTED |
+| T4 | Terminal `sudo apt upgrade` / manager Update -> new version shown | UNTESTED |
+| T5 | Close and reopen app -> status still correct | UNTESTED |
+| T6 | Remove Node.js, Install TypeScript -> dependency prompt -> both work | UNTESTED |
+| T7 | Install the same tool via terminal and manager -> no duplicate download | UNTESTED |
+| T8 | `npm i -g typescript`, `cargo install`, `go install` in terminal -> detected | UNTESTED |
+| T9 | Built-in extension is picked up by the engine (toolbox icon appears) | UNTESTED - biggest risk |
+| T10 | PostgreSQL/MariaDB install under PRoot | UNTESTED |

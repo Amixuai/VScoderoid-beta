@@ -85,6 +85,12 @@ jobs:
           jq -n --arg v "$TAG" --arg u "$URL" --arg s "$SHA" '{version:$v,url:$u,sha256:$s,strip:1}' > app/src/main/assets/engine.json
           cat app/src/main/assets/engine.json
 
+      - name: Tool logos for Tools & Runtimes (optional, falls back to initials)
+        continue-on-error: true
+        run: |
+          npm install --no-save --prefix /tmp/si simple-icons
+          node tools/gen-tool-icons.js /tmp/si app/src/main/assets/builtin/vscoderoid-tools/icons.json
+
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.10.2" }
       - name: Build signed release APK

@@ -1,0 +1,28 @@
+{
+  "name": "vscoderoid-tools",
+  "displayName": "VScoderoid Tools & Runtimes",
+  "description": "Install, update, repair and remove languages, databases and dev tools in the shared Debian environment. Detects what the terminal installs.",
+  "version": "1.0.0",
+  "publisher": "vscoderoid",
+  "engines": { "vscode": "^1.90.0" },
+  "extensionKind": ["workspace"],
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished", "onView:vscoderoid.tools.sidebar", "onCommand:vscoderoid.tools.open"],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "vscoderoidTools", "title": "Tools & Runtimes", "icon": "media/toolbox.svg" }
+      ]
+    },
+    "views": {
+      "vscoderoidTools": [
+        { "type": "webview", "id": "vscoderoid.tools.sidebar", "name": "Tools & Runtimes" }
+      ]
+    },
+    "commands": [
+      { "command": "vscoderoid.tools.open", "title": "Tools & Runtimes: Open" },
+      { "command": "vscoderoid.tools.refresh", "title": "Tools & Runtimes: Refresh" }
+    ]
+  }
+}

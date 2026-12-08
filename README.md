@@ -33,3 +33,17 @@ Bottom bar: Esc, Tab, sticky Ctrl/Alt/Shift (also apply to the next letter typed
 
 ## Keyboard
 Volume-down toggles the soft keyboard while the IDE is on screen (volume-up and all other screens keep normal volume behaviour).
+
+## Tools & Runtimes
+Activity-bar icon (toolbox) opens the manager in an editor tab: Programming Languages / Databases / Development Tools.
+It is a built-in extension (`app/src/main/assets/builtin/vscoderoid-tools`) copied into the engine's `extensions/` folder on every IDE start,
+so an APK update also updates it. It runs inside the same Debian/PRoot environment as the terminal: **one install location, no second copy.**
+- Detection reads the real system: `dpkg-query`, `apt-cache policy`, PATH lookup, a version command and an execution check
+  (compile+run for gcc/g++). Ready = it ran. A package without a working program = Needs Repair. x86 binaries are never shown as arm64.
+- Terminal -> manager: polls a few directory mtimes (no processes) while the tab is visible, refreshes when a terminal command ends,
+  when the tab/app regains focus, and after every manager operation. Manual refresh button as fallback.
+- Manager -> terminal: installs with `apt-get` (or `npm -g`) into the shared system; PATH comes from `/root/.vscoderoid/env.sh`, loaded by the
+  server, `.bashrc` and `.profile`. `sudo` works (shim, we are already fake-root).
+- Install is refused with the reason if Debian 13 arm64 has no package. Dependencies (e.g. TypeScript -> Node.js) are explained and only installed after you approve.
+- Uninstall shows the exact packages that would be removed and which installed tools may break; essential system packages are never removed.
+- Logos come from the `simple-icons` package at build time (initials if unavailable). Extensions stay in the Extensions view.
