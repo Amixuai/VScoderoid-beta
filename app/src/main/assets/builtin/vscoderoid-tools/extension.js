@@ -22,6 +22,7 @@ function view() {
   });
 }
 function pushState(withIcons) {
+  if (withIcons) loadIcons(ctxRef);
   post({ type: 'state', tools: view(), checking, jobs: engine.jobsView(), ts, cached, banner, icons: withIcons ? icons : undefined });
 }
 
@@ -57,30 +58,46 @@ async function checkHealth() {
   pushState();
 }
 
+const VERB = { install: 'installed', repair: 'repaired', update: 'updated', uninstall: 'uninstalled', updateLists: 'updated' };
 function submit(kind, id, opts) {
   const t = engine.CATALOG.find((x) => x.id === id);
   const name = t ? t.name : 'Package lists';
-  const r = engine.submit(kind, id, opts, (res) => {
+  const r = engine.submit(kind, id, opts, async (res) => {
+    banner = '';
     if (res && res.needsDeps) { post({ type: 'confirm', kind: 'deps', id, name, deps: res.needsDeps }); }
+    else if (res && res.cancelled) {
+      failures.delete(id);
+      const st = id ? await engine.detectOne(id) : null;
+      const word = { ready: 'Installed', update: 'Installed', partial: 'Partially installed', repair: 'Needs repair', not_installed: 'Not installed' }[st && st.status] || 'Not installed';
+      post({ type: 'toast', text: kind + ' cancelled. ' + name + ' is now: ' + word + '.', kind: 'warn' });
+    }
     else if (res && res.ok) { failures.delete(id); post({ type: 'toast', text: res.message, kind: 'ok' }); }
     else {
       const msg = (res && res.message) || 'failed';
       failures.set(id, { kind, message: msg });
       post({ type: 'toast', text: name + ': ' + msg.split('\n').slice(-2).join(' '), kind: 'err' });
     }
-    banner = '';
     refresh(true);
   });
-  if (r.duplicate) post({ type: 'toast', text: name + ' is already queued or running.', kind: 'warn' });
+  if (r.duplicate) {
+    const now = { install: 'being installed', repair: 'being repaired', update: 'being updated', uninstall: 'being uninstalled', updateLists: 'busy' }[r.kind] || 'busy';
+    post({ type: 'toast', text: name + ' is ' + now + ' right now. Wait until it finishes.', kind: 'warn' });
+  }
   pushState();
+}
+function sendSizes(ids) {
+  const want = ids.filter((id) => { const t = tools.find((x) => x.id === id); return t && t.status === 'not_installed'; });
+  engine.sizes(want, (id, data) => post({ type: 'sizes', id, data }));
 }
 
 async function handle(m) {
   switch (m.type) {
-    case 'ready': pushState(true); refresh(false); checkHealth(); break;
+    case 'ready': pushState(true); await refresh(false); checkHealth();
+      if (tools.some((t) => t.status === 'unknown') && !engine.jobsView()['*']) submit('updateLists', null, {}); break;
     case 'refresh': refresh(true); checkHealth(); break;
     case 'terminal': vscode.window.createTerminal().show(); break;
-    case 'cancel': engine.cancel(m.id); pushState(); break;
+    case 'cancel': { const r = engine.cancel(m.id); if (!r.ok) post({ type: 'toast', text: r.message, kind: 'warn' }); pushState(); break; }
+    case 'sizes': sendSizes(m.ids || []); break;
     case 'details': { const d = await engine.details(m.id); post({ type: 'details', d }); break; }
     case 'install': {
       if (!m.withDeps) {
@@ -95,6 +112,7 @@ async function handle(m) {
     case 'uninstall': {
       if (!m.confirmed) {
         const p = await engine.previewUninstall(m.id);
+        if (p.notInstalled) { post({ type: 'toast', text: p.notInstalled, kind: 'warn' }); refresh(true); return; }
         if (p.blocked) post({ type: 'toast', text: p.blocked, kind: 'warn' });
         else post({ type: 'confirm', kind: 'remove', id: m.id, name: p.confirm.name, packages: p.confirm.packages, affected: p.confirm.affected });
         return;

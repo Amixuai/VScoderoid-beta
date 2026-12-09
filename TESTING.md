@@ -71,3 +71,6 @@ NOT verified on the phone: the real apt on Debian 13 under PRoot, the real cause
 | I4 | Python, Java, Node.js, TypeScript, GCC, G++, Go, PHP, Ruby, Rust, Git, CMake, Ninja each installed and run in terminal | UNTESTED |
 | I5 | Dart, PowerShell, .NET (C#), Julia, Kotlin official installers | UNTESTED (never run against the real servers) |
 | I6 | Kill the app during an install, reopen, install again: recovers | UNTESTED |
+
+## Store redesign round (parallel downloads, cancel, sizes)
+Mock-apt and headless-browser tests only (see REPORT_store_redesign.md). Phone tests S1-S12 in that report: UNTESTED.

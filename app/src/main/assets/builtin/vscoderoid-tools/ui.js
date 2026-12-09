@@ -6,153 +6,212 @@ function html(nonce, csp) {
     '<script nonce="' + nonce + '">' + CLIENT + '</script></body></html>';
 }
 const STYLE = `<style>
-*{box-sizing:border-box}
-body{margin:0;padding:18px 16px 90px;font-family:var(--vscode-font-family,sans-serif);color:var(--vscode-foreground);background:var(--vscode-editor-background)}
-h1{margin:6px 0 4px;font-size:28px;letter-spacing:.5px;font-weight:800;text-transform:uppercase}
-.sub{opacity:.75;margin-bottom:14px;font-size:14px}
-.row{display:flex;gap:8px;align-items:center}
-.search{flex:1;padding:11px 12px;border-radius:6px;border:1px solid var(--vscode-input-border,#555);background:var(--vscode-input-background);color:var(--vscode-input-foreground);font-size:15px}
-button{font-family:inherit;font-size:14px;cursor:pointer;border-radius:4px;border:1px solid transparent;padding:8px 14px}
-.primary{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
-.secondary{background:var(--vscode-button-secondaryBackground,#3a3d41);color:var(--vscode-button-secondaryForeground,#fff)}
-.danger{background:#a1260d;color:#fff}
-.icon{padding:9px 11px}
-.tabs{display:flex;gap:4px;margin:16px 0 6px;border-bottom:1px solid var(--vscode-panel-border,#444);overflow-x:auto}
-.tab{background:none;color:var(--vscode-foreground);opacity:.65;padding:10px 12px;border-radius:0;border-bottom:3px solid transparent;white-space:nowrap;font-size:15px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:var(--vscode-font-family,sans-serif);color:var(--vscode-foreground);background:var(--vscode-editor-background);padding-bottom:84px}
+button{font-family:inherit;font-size:14px;cursor:pointer;border:0;border-radius:18px;padding:0 16px;height:36px;white-space:nowrap}
+button:disabled{opacity:.5;cursor:default}
+.primary{background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff);font-weight:600}
+.outline{background:transparent;color:var(--vscode-textLink-foreground,#3794ff);border:1px solid var(--vscode-panel-border,#555)}
+.danger{background:transparent;color:#ef5350;border:1px solid #ef5350}
+.text{background:transparent;color:var(--vscode-textLink-foreground,#3794ff);padding:0 10px}
+.ib{background:transparent;color:var(--vscode-foreground);width:40px;height:40px;padding:0;border-radius:20px;display:flex;align-items:center;justify-content:center}
+header{position:sticky;top:0;z-index:5;background:var(--vscode-editor-background);padding:6px 8px 0 14px;border-bottom:1px solid var(--vscode-panel-border,#333)}
+.bar{display:flex;align-items:center;gap:2px;height:44px}
+.title{flex:1;font-size:18px;font-weight:600}
+#sf{display:none;flex:1;height:38px;border-radius:19px;border:1px solid var(--vscode-input-border,#555);background:var(--vscode-input-background);color:var(--vscode-input-foreground);padding:0 14px;font-size:15px;outline:none}
+.tabs{display:flex}
+.tab{flex:1;background:none;color:var(--vscode-foreground);opacity:.65;border-radius:0;height:42px;padding:0 4px;border-bottom:3px solid transparent;font-size:14px}
 .tab.on{opacity:1;font-weight:700;border-bottom-color:var(--vscode-focusBorder,#0e639c)}
-.meta{font-size:12px;opacity:.65;margin:8px 0}
-.card{display:flex;gap:12px;padding:14px 4px;border-bottom:1px solid var(--vscode-panel-border,#333)}
-.logo{width:46px;height:46px;flex:none;display:flex;align-items:center;justify-content:center}
-.logo svg{width:40px;height:40px}
-.ini{width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff}
+#banner{display:none;margin:10px 12px 0;padding:10px 12px;border-radius:8px;background:var(--vscode-editorWidget-background,#2a2d2e);font-size:13px}
+.sec{margin:16px 14px 4px;font-size:12px;font-weight:700;opacity:.6;text-transform:uppercase;letter-spacing:.6px}
+.card{display:flex;gap:12px;padding:12px 12px;border-bottom:1px solid var(--vscode-panel-border,#2d2d2d);min-height:84px}
+.logo{width:52px;height:52px;flex:none;border-radius:12px;background:#f3f3f3;display:flex;align-items:center;justify-content:center}
+.logo svg{width:32px;height:32px}
+.ini{width:52px;height:52px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;font-size:17px}
 .main{flex:1;min-width:0}
-.top{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
-.name{font-size:20px;font-weight:700}
-.tag{font-size:11px;padding:2px 7px;border-radius:5px;background:var(--vscode-badge-background,#4d4d4d);color:var(--vscode-badge-foreground,#fff)}
-.desc{opacity:.8;font-size:14px;margin-top:2px}
-.right{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:96px}
-.ver{font-size:14px;opacity:.9}
-.badge{font-size:13px;padding:4px 10px;border-radius:4px;color:#fff;white-space:nowrap}
-.b-ready{background:#2e7d32}.b-installed{background:#546e7a}.b-update{background:#1565c0}.b-repair{background:#e65100}
-.b-failed{background:#b71c1c}.b-unsupported{background:#555}.b-installing{background:#6a1b9a}
-.warn{color:#ffb74d;font-size:12px;text-align:right}
-.reason{font-size:12px;opacity:.7;margin-top:4px}
-.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.det{font-size:12px;opacity:.85;margin-top:8px;white-space:pre-wrap;word-break:break-word;font-family:var(--vscode-editor-font-family,monospace)}
-.spin{display:inline-block;width:12px;height:12px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:6px}
+.name{font-size:16px;font-weight:600;line-height:1.25}
+.meta{font-size:12px;opacity:.75;margin-top:2px}
+.desc{font-size:13px;opacity:.85;margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.req{font-size:12px;opacity:.7;margin-top:3px}
+.prob{font-size:12px;margin-top:4px;color:#ffb74d}
+.prob.err{color:#ef9a9a}
+.act{flex:none;display:flex;flex-direction:column;align-items:flex-end;justify-content:flex-start;gap:6px;min-width:84px;padding-top:2px}
+.chip{font-size:12px;padding:4px 10px;border-radius:12px}
+.c-ready{color:#66bb6a}
+.c-wait{opacity:.8}
+.prog{margin-top:8px;height:46px}
+.prow{display:flex;justify-content:space-between;font-size:13px;font-weight:600}
+.track{height:5px;border-radius:3px;background:var(--vscode-panel-border,#444);margin:5px 0;overflow:hidden}
+.track i{display:block;height:100%;background:#42a5f5;width:0}
+.nc{max-width:120px;text-align:right;font-size:11px;opacity:.7}
+.psub{font-size:12px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spin{display:inline-block;width:11px;height:11px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-1px;margin-right:6px}
 @keyframes s{to{transform:rotate(360deg)}}
-#banner{display:none;margin:10px 0;padding:10px 12px;border-radius:6px;background:#5d4037;color:#fff;font-size:13px}
-.pbar{height:6px;border-radius:3px;background:var(--vscode-panel-border,#444);overflow:hidden;margin-top:8px}
-.pbar i{display:block;height:100%;background:#42a5f5;transition:width .3s}
-.pbar.ind i{width:35%;animation:ind 1.2s ease-in-out infinite}
-@keyframes ind{0%{margin-left:-35%}100%{margin-left:100%}}
-.ptxt{font-size:12px;opacity:.85;margin-top:5px;word-break:break-word}
-.last{font-size:11px;opacity:.6;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--vscode-editor-font-family,monospace)}
-.b-waiting{background:#546e7a}
-#log{display:none;position:fixed;left:0;right:0;bottom:0;max-height:42vh;background:var(--vscode-editorWidget-background,#252526);border-top:1px solid var(--vscode-panel-border,#555);padding:8px 12px;z-index:5}
-#log pre{margin:6px 0 0;overflow:auto;max-height:30vh;font-size:12px;white-space:pre-wrap;word-break:break-word}
-#modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9;align-items:center;justify-content:center;padding:18px}
-#modal .box{background:var(--vscode-editorWidget-background,#252526);border:1px solid var(--vscode-panel-border,#555);border-radius:8px;padding:18px;max-width:520px;width:100%;max-height:80vh;overflow:auto}
-#toast{position:fixed;left:12px;right:12px;top:10px;z-index:10;display:none;padding:12px;border-radius:6px;color:#fff}
+.more{margin-top:10px;padding:10px;border-radius:8px;background:var(--vscode-editorWidget-background,#2a2d2e);font-size:12px}
+.more .kv{display:flex;gap:8px;padding:2px 0}.more .kv b{min-width:92px;opacity:.65;font-weight:500}.more .kv span{word-break:break-all}
+.more .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+details{margin-top:8px}summary{cursor:pointer;opacity:.8}
+pre{margin:6px 0 0;max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap;word-break:break-word;font-family:var(--vscode-editor-font-family,monospace)}
+.na{opacity:.8}.na .logo{filter:grayscale(1);opacity:.55}.na .name{font-size:15px}
+.empty{padding:40px 20px;text-align:center;opacity:.6}
+#modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:20;align-items:center;justify-content:center;padding:18px}
+#modal .box{background:var(--vscode-editorWidget-background,#252526);border:1px solid var(--vscode-panel-border,#555);border-radius:14px;padding:18px;max-width:480px;width:100%;max-height:78vh;overflow:auto}
+#modal .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+#toast{position:fixed;left:12px;right:12px;top:8px;z-index:30;display:none;padding:12px;border-radius:10px;color:#fff;font-size:13px}
+#menu{display:none;position:absolute;right:8px;top:46px;background:var(--vscode-editorWidget-background,#252526);border:1px solid var(--vscode-panel-border,#555);border-radius:10px;z-index:9;min-width:200px;overflow:hidden}
+#menu button{display:block;width:100%;text-align:left;border-radius:0;height:44px;background:none;color:var(--vscode-foreground)}
 </style>`;
 const BODY = `
 <div id="toast"></div>
-<h1>Tools &amp; Runtimes</h1>
-<div class="sub">Install and manage your development environment</div>
-<div class="row"><input id="q" class="search" placeholder="Search languages, databases and tools..." autocomplete="off">
-<button id="refresh" class="secondary icon" title="Refresh">&#x21bb;</button></div>
-<div class="tabs"><button class="tab on" data-g="lang">Programming Languages</button><button class="tab" data-g="db">Databases</button><button class="tab" data-g="tool">Development Tools</button></div>
-<div id="banner"></div><div class="meta" id="meta"></div>
+<header>
+  <div class="bar" id="bar1"><span class="title">Tools &amp; Runtimes</span>
+    <button class="ib" id="bsearch" title="Search"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
+    <button class="ib" id="bmenu" title="More"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></div>
+  <div class="bar" id="bar2" style="display:none"><button class="ib" id="bback"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button><input id="sf" placeholder="Search tools" autocomplete="off"></div>
+  <div class="tabs" id="tabs"><button class="tab on" data-g="lang">Languages</button><button class="tab" data-g="db">Databases</button><button class="tab" data-g="tool">Dev tools</button></div>
+  <div id="menu"><button data-m="refresh">Refresh</button><button data-m="lists">Update package lists</button><button data-m="term">Open terminal</button></div>
+</header>
+<div id="banner"></div>
 <div id="list"></div>
-<div class="meta">Same Debian environment as the terminal. Anything you install in the terminal appears here automatically.
-<a href="#" id="lists" style="color:var(--vscode-textLink-foreground)">Update package lists</a> &middot;
-<a href="#" id="term" style="color:var(--vscode-textLink-foreground)">Open terminal</a></div>
 <div id="modal"><div class="box" id="mbox"></div></div>`;
 
 const CLIENT = `
 (function(){
-var vs = acquireVsCodeApi();
-var S = {tools:[], icons:{}, checking:true, jobs:{}, ts:0, cached:false, banner:'', local:{}, last:{}}, group='lang', open={}, term='', details={};
+var vs=acquireVsCodeApi();
+var S={tools:[],icons:{},checking:true,jobs:{},ts:0,cached:false,banner:'',local:{},sizes:{},asked:{},details:{}};
+var group='lang',open={},term='',searching=false,naOpen={};
 function $(i){return document.getElementById(i)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
-function lum(h){var n=parseInt(h,16),r=n>>16,g=n>>8&255,b=n&255;return .299*r+.587*g+.114*b}
+function fmtB(n){if(n==null)return null;var u=['B','KB','MB','GB'],i=0;while(n>=1000&&i<3){n/=1000;i++}return (i>=2?n.toFixed(1):Math.round(n))+' '+u[i]}
+function fmtEta(s){if(s==null)return 'Calculating time';s=Math.round(s);return s<60?s+' s left':Math.floor(s/60)+' min '+(s%60)+' s left'}
 function logo(t){
   var ic=t.icon&&S.icons[t.icon];
-  if(ic&&ic.path){var hex=ic.hex||'888888'; if(lum(hex)<60)hex='d0d0d0';
-    return '<svg viewBox="0 0 24 24" role="img"><path fill="#'+hex+'" d="'+esc(ic.path)+'"/></svg>';}
+  if(ic&&ic.paths)return '<div class="logo"><svg viewBox="0 0 24 24">'+ic.paths.map(function(p){return '<path fill="'+esc(p.fill)+'" d="'+esc(p.d)+'"/>'}).join('')+'</svg></div>';
+  if(ic&&ic.path)return '<div class="logo"><svg viewBox="0 0 24 24"><path fill="#'+esc(ic.hex||'555555')+'" d="'+esc(ic.path)+'"/></svg></div>';
   var c=0;for(var i=0;i<t.name.length;i++)c=(c*31+t.name.charCodeAt(i))%360;
-  return '<div class="ini" style="background:hsl('+c+',45%,38%)">'+esc(t.name.slice(0,2))+'</div>';
+  return '<div class="ini" style="background:hsl('+c+',42%,38%)">'+esc(t.name.slice(0,2))+'</div>';
 }
-function fmtB(n){if(n==null)return '?';var u=['B','KB','MB','GB'],i=0;while(n>=1000&&i<3){n/=1000;i++}return (i>1?n.toFixed(1):Math.round(n))+' '+u[i]}
-function fmtEta(s){if(s==null)return 'Calculating';s=Math.round(s);return s<60?s+' s left':Math.floor(s/60)+' min '+(s%60)+' s left'}
-var PHASE={preparing:'Preparing',downloading:'Downloading',installing:'Installing',verifying:'Verifying',recovering:'Repairing package manager',waiting:'Waiting'};
 function job(t){return S.jobs&&S.jobs[t.id]}
-function badge(t){
-  var j=job(t);
-  if(j&&j.state==='waiting')return '<span class="badge b-waiting">Waiting'+(j.position?' ('+j.position+')':'')+'</span>';
-  if(j)return '<span class="badge b-installing"><span class="spin"></span>'+esc(PHASE[j.phase]||'Working')+'</span>';
-  if(t.failed)return '<span class="badge b-failed">Installation failed</span>';
-  var m={ready:['b-ready','&#10003; Ready'],installed:['b-installed','Verifying...'],update:['b-update','Update available'],repair:['b-repair','Needs repair'],unsupported:['b-unsupported','Unsupported']}[t.status];
-  return m?'<span class="badge '+m[0]+'">'+m[1]+'</span>':'';
+var STAGE={waiting:'Waiting',preparing:'Preparing',downloading:'Downloading',verifying:'Verifying',recovering:'Repairing package manager',uninstalling:'Uninstalling'};
+function stage(j){ if(j.state==='waiting')return 'Waiting'; if(j.phase==='installing')return j.stage||'Installing'; return STAGE[j.phase]||j.stage||'Working'; }
+function progress(t,j){
+  var st=stage(j), pct=j.percent, right=(pct!=null&&j.state!=='waiting')?Math.floor(pct)+'%':'';
+  var sub='';
+  if(j.state==='waiting')sub='Waiting for other installations to finish';
+  else if(j.phase==='downloading'){
+    var d=fmtB(j.done), tt=fmtB(j.total); var parts=[];
+    parts.push(tt?(d||'0 B')+' / '+tt:(d||'0 B')+' (size unknown)');
+    parts.push(j.speed!=null?fmtB(j.speed)+'/s':'Calculating speed'); parts.push(fmtEta(j.eta)); sub=parts.join(' · ');
+  } else if(j.phase==='installing'||j.phase==='uninstalling'){ sub=pct==null?'This can take a while':''; }
+  var bar=(pct!=null&&j.state!=='waiting')?'<div class="track"><i style="width:'+pct.toFixed(1)+'%"></i></div>':'<div class="track"></div>';
+  var sp=(pct==null&&j.state!=='waiting')?'<span class="spin"></span>':'';
+  return '<div class="prog"><div class="prow"><span>'+sp+esc(st)+'</span><span>'+right+'</span></div>'+bar+'<div class="psub">'+esc(sub)+'</div></div>';
 }
-/* ONE primary action per tool, shown on the right. Locked as soon as it is tapped. */
-function primary(t){
-  if(job(t)||S.local[t.id])return null;
-  if(t.failed)return {a:t.failed.kind==='uninstall'?'uninstall':'install',l:'Retry'};
-  if(t.status==='not_installed')return {a:'install',l:'Install'};
-  if(t.status==='update')return {a:'update',l:'Update'};
-  if(t.status==='repair')return {a:'repair',l:'Repair'};
-  return null;
+function metaLine(t){
+  var bits=[];
+  if(t.status==='ready'||t.status==='update'||t.status==='repair'){
+    if(t.version)bits.push('v'+t.version); if(t.arch==='arm64')bits.push('arm64');
+    var ib=fmtB(t.installedBytes); if(ib)bits.push(ib);
+    if(t.status==='update'&&t.update)bits.push('update '+t.update.candidate);
+    return bits.join(' · ');
+  }
+  if(t.status==='not_installed'){
+    var z=S.sizes[t.id];
+    if(!z)return 'Calculating size...';
+    if(z.latest)bits.push('Latest v'+z.latest);
+    var dl=fmtB(z.download), ins=fmtB(z.installed);
+    var depDl=(z.deps||[]).reduce(function(a,d){return a+(d.download||0)},0);
+    if(dl){var tot=(z.download||0)+depDl; bits.push('Download '+fmtB(tot)+(depDl?' (incl. '+z.deps.map(function(d){return d.name}).join(', ')+')':''));}
+    else if(depDl)bits.push('Needs '+z.deps.map(function(d){return d.name}).join(', ')+' ('+fmtB(depDl)+' download)');
+    else bits.push('Download size unavailable');
+    if(ins)bits.push('Installed ≈ '+ins+' (estimate)');
+    return bits.join(' · ');
+  }
+  return '';
 }
-function progressHtml(t){
-  var j=job(t); if(!j)return '';
-  if(j.state==='waiting')return '<div class="ptxt">Waiting for the running installation to finish...</div>'+'<div class="acts"><button class="secondary" data-a="cancel" data-id="'+t.id+'">Cancel</button></div>';
-  var pct=j.percent, bar=pct==null?'<div class="pbar ind"><i></i></div>':'<div class="pbar"><i style="width:'+pct.toFixed(1)+'%"></i></div>';
-  var txt=[PHASE[j.phase]||'Working'];
-  if(j.phase==='downloading'){
-    txt=['Downloading '+fmtB(j.done)+(j.total?' / '+fmtB(j.total):'')];
-    txt.push(j.percent!=null?Math.floor(j.percent)+'%':'Unknown size');
-    txt.push(j.speed!=null?(fmtB(j.speed)+'/s'):'Calculating speed');
-    txt.push(fmtEta(j.eta));
-  } else if(j.phase==='installing'){ txt=['Installing'+(j.percent!=null?' '+Math.floor(j.percent)+'%':'')]; if(j.text)txt.push(j.text); }
-  else if(j.text){ txt.push(j.text); }
-  var last=S.last[t.id]?'<div class="last">'+esc(S.last[t.id])+'</div>':'';
-  return bar+'<div class="ptxt">'+esc(txt.join(' \u00b7 '))+'</div>'+last;
+function actionHtml(t,j){
+  if(j){
+    if(j.cancelable)return '<button class="outline" data-a="cancel" data-id="'+t.id+'">Cancel</button>';
+    return '<span class="chip c-wait"><span class="spin"></span>'+(j.phase==='uninstalling'?'Uninstalling':'Working')+'</span><div class="nc">Cannot be cancelled now</div>';
+  }
+  var L=S.local[t.id]?' disabled':'';
+  if(t.failed)return '<button class="primary" data-a="'+(t.failed.kind==='uninstall'?'uninstall':'install')+'" data-id="'+t.id+'"'+L+'>Retry</button>';
+  if(t.status==='not_installed')return '<button class="primary" data-a="install" data-id="'+t.id+'"'+L+'>Install</button>';
+  if(t.status==='partial')return '<button class="primary" data-a="install" data-id="'+t.id+'"'+L+'>Finish install</button>';
+  if(t.status==='update')return '<button class="primary" data-a="update" data-id="'+t.id+'"'+L+'>Update</button>';
+  if(t.status==='repair')return '<button class="primary" data-a="repair" data-id="'+t.id+'"'+L+'>Repair</button>';
+  if(t.status==='ready')return '<span class="chip c-ready">✓ Installed</span>';
+  if(t.status==='installed')return '<span class="chip c-wait"><span class="spin"></span>Verifying</span>';
+  if(t.status==='unknown')return '<span class="chip c-wait">Checking</span>';
+  return '';
+}
+function more(t,j){
+  if(!open[t.id])return '';
+  var d=S.details[t.id], kv=[];
+  if(d){
+    kv.push(['Status',({ready:'Ready',update:'Update available',repair:'Needs repair',partial:'Partially installed',not_installed:'Not installed',unsupported:'Not available',unknown:'Checking'})[d.status]||d.status]);
+    if(d.version)kv.push(['Version',d.version]); if(d.arch)kv.push(['Architecture',d.arch]);
+    if(d.installedBytes)kv.push(['Installed size',fmtB(d.installedBytes)]);
+    if(d.path)kv.push(['Program',d.path+(d.realpath&&d.realpath!==d.path?' → '+d.realpath:'')]);
+    if(d.source)kv.push(['Installed by',d.source]);
+    kv.push(['Same as terminal',d.terminalEquivalent]);
+    if(d.reason)kv.push(['Note',d.reason]); if(d.verifyOut&&d.status!=='ready')kv.push(['Check output',d.verifyOut]);
+  }
+  var facts=d?kv.map(function(r){return '<div class="kv"><b>'+esc(r[0])+'</b><span>'+esc(r[1])+'</span></div>'}).join(''):'<div class="kv">Loading...</div>';
+  var logs=d&&d.log&&d.log.length?'<details><summary>Logs</summary><pre>'+esc(d.log.join('\\n'))+'</pre></details>':'';
+  var b=[];
+  if(!j&&(t.status==='ready'||t.status==='update')&&t.method!=='apt')b.push('<button class="outline" data-a="update" data-id="'+t.id+'">Check for update</button>');
+  if(!j&&!t.base&&(t.status==='ready'||t.status==='update'||t.status==='repair'||t.status==='partial'))b.push('<button class="danger" data-a="uninstall" data-id="'+t.id+'">Uninstall</button>');
+  return '<div class="more">'+facts+(t.note?'<div class="kv"><b>Info</b><span>'+esc(t.note)+'</span></div>':'')+logs+(b.length?'<div class="row">'+b.join('')+'</div>':'')+'</div>';
 }
 function card(t){
-  var arch=(t.status==='ready'||t.status==='update')&&t.arch==='arm64'?'<span class="tag">arm64</span>':'';
-  var needs=(t.status==='not_installed'&&t.missingDeps&&t.missingDeps.length&&!job(t))?'<div class="warn">&#9888; Requires '+esc(t.missingDeps.map(function(d){return d.name}).join(', '))+'</div>':'';
-  var p=primary(t);
-  var right=p?'<button class="primary" data-a="'+p.a+'" data-id="'+t.id+'">'+p.l+'</button>':badge(t);
-  if(p&&t.failed)right='<span class="badge b-failed">Installation failed</span><button class="primary" data-a="'+p.a+'" data-id="'+t.id+'">'+p.l+'</button>';
-  if(S.local[t.id]&&!job(t))right='<span class="badge b-waiting">Starting...</span>';
-  var reason='';
-  if(t.failed)reason='<div class="reason" style="color:#ef9a9a">'+esc(t.failed.message.split('\\n').slice(-3).join(' '))+'</div>';
-  else if((t.status==='unsupported'||t.status==='repair')&&t.reason)reason='<div class="reason">'+esc(t.reason)+'</div>';
-  else if(t.note&&t.status==='not_installed')reason='<div class="reason">'+esc(t.note)+'</div>';
-  var more='';
-  if(open[t.id]){
-    var b=['<button class="secondary" data-a="details" data-id="'+t.id+'">Details</button>'];
-    if(!job(t)&&(t.status==='ready'||t.status==='update')&&t.method!=='apt')b.push('<button class="secondary" data-a="update" data-id="'+t.id+'">Check for update</button>');
-    if(!job(t)&&!t.base&&(t.status==='ready'||t.status==='update'||t.status==='repair'))b.push('<button class="danger" data-a="uninstall" data-id="'+t.id+'">Uninstall</button>');
-    more='<div class="acts">'+b.join('')+'</div>'+(details[t.id]?'<div class="det">'+esc(details[t.id])+'</div>':'')+(t.note&&t.status!=='not_installed'?'<div class="reason">'+esc(t.note)+'</div>':'');
-  }
-  return '<div class="card" data-open="'+t.id+'"><div class="logo">'+logo(t)+'</div><div class="main"><div class="top"><span class="name">'+esc(t.name)+'</span>'+arch+'</div>'+
-    '<div class="desc">'+esc(t.desc)+'</div>'+reason+progressHtml(t)+more+'</div><div class="right">'+(t.version?'<div class="ver">v'+esc(t.version)+'</div>':'')+right+needs+'</div></div>';
+  var j=job(t);
+  var req=(t.status==='not_installed'&&t.missingDeps&&t.missingDeps.length&&!j)?'<div class="req">Requires '+esc(t.missingDeps.map(function(d){return d.name}).join(', '))+'</div>':'';
+  var prob='';
+  if(t.failed&&!j)prob='<div class="prob err">Installation failed: '+esc(t.failed.message.split('\\n').slice(-2).join(' '))+'</div>';
+  else if(!j&&(t.status==='repair'||t.status==='partial')&&t.reason)prob='<div class="prob">'+esc(t.reason)+'</div>';
+  var m=j?'':metaLine(t);
+  return '<div class="card" data-open="'+t.id+'">'+logo(t)+'<div class="main"><div class="name">'+esc(t.name)+'</div>'+(m?'<div class="meta">'+esc(m)+'</div>':'')+
+    '<div class="desc">'+esc(t.desc)+'</div>'+req+prob+(j?progress(t,j):'')+more(t,j)+'</div><div class="act">'+actionHtml(t,j)+'</div></div>';
+}
+function naCard(t){
+  return '<div class="card na" data-open="'+t.id+'">'+logo(t)+'<div class="main"><div class="name">'+esc(t.name)+'</div><div class="desc">'+esc(t.reason||'Not available on this device.')+'</div></div></div>';
+}
+function matches(t,q){return !q||(t.name+' '+t.desc+' '+t.id+' '+(t.pkgs||[]).join(' ')).toLowerCase().indexOf(q)>=0}
+function section(list,label){
+  var ok=list.filter(function(t){return t.status!=='unsupported'}), na=list.filter(function(t){return t.status==='unsupported'});
+  var h=ok.map(card).join('');
+  if(na.length){h+='<div class="sec" data-na="'+label+'" style="cursor:pointer">'+(naOpen[label]?'▾':'▸')+' Not available on this device ('+na.length+')</div>'+(naOpen[label]||term?na.map(naCard).join(''):'');}
+  return h;
 }
 function render(){
-  var q=term.toLowerCase();
-  var rows=S.tools.filter(function(t){return t.group===group&&(!q||(t.name+' '+t.desc).toLowerCase().indexOf(q)>=0)});
-  var all=S.tools.filter(function(t){return !q||(t.name+' '+t.desc).toLowerCase().indexOf(q)>=0});
-  if(q&&!rows.length&&all.length){rows=all}
-  $('list').innerHTML=rows.map(card).join('')||'<div class="meta">Nothing found.</div>';
-  var ts=S.ts?new Date(S.ts).toLocaleTimeString():'', n=Object.keys(S.jobs||{}).length;
-  $('meta').textContent=(S.checking?'Checking the installed software'+(S.cached?' (showing last known state)':'')+'...':'Checked '+ts)+(n?'  \u00b7  '+n+' operation'+(n>1?'s':'')+' in the queue':'');
-  var bn=$('banner'); bn.style.display=S.banner?'block':'none'; bn.textContent=S.banner||'';
+  var q=term.toLowerCase().trim(), html='';
+  if(searching&&q){
+    var names={lang:'Programming languages',db:'Databases',tool:'Development tools'};
+    ['lang','db','tool'].forEach(function(g){var l=S.tools.filter(function(t){return t.group===g&&matches(t,q)}); if(l.length)html+='<div class="sec">'+names[g]+'</div>'+section(l,'s'+g)});
+    if(!html)html='<div class="empty">No tools match "'+esc(term)+'"</div>';
+  } else {
+    var l=S.tools.filter(function(t){return t.group===group});
+    html=section(l,group)||'<div class="empty">'+(S.checking?'Checking the installed software...':'Nothing here.')+'</div>';
+  }
+  var y=window.scrollY; $('list').innerHTML=html; window.scrollTo(0,y);
+  var bn=$('banner'), lj=S.jobs['*'], msg=S.banner;
+  if(lj){msg='Preparing the catalogue: '+stage(lj)+(lj.percent!=null?' '+Math.floor(lj.percent)+'%':'')}
+  else if(S.checking&&!S.tools.length)msg='Checking the installed software...';
+  else if(S.tools.some(function(t){return t.status==='unknown'}))msg='Package lists are being prepared. Availability is shown when they are ready.';
+  bn.style.display=msg?'block':'none'; bn.textContent=msg||'';
+  askSizes();
+}
+function askSizes(){
+  var ids=[]; S.tools.forEach(function(t){
+    if(t.status!=='not_installed'||S.sizes[t.id]||S.asked[t.id])return;
+    if(!(searching&&term?matches(t,term.toLowerCase()):t.group===group))return;
+    S.asked[t.id]=1; ids.push(t.id);
+  }); if(ids.length)vs.postMessage({type:'sizes',ids:ids});
 }
 function toast(t,k){var e=$('toast');e.textContent=t;e.style.background=k==='err'?'#b71c1c':k==='warn'?'#e65100':'#2e7d32';e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(function(){e.style.display='none'},k==='err'?9000:4500)}
-function modal(html,onOk,okText,danger){
-  $('mbox').innerHTML=html+'<div class="acts" style="margin-top:16px"><button class="'+(danger?'danger':'primary')+'" id="mok">'+esc(okText)+'</button><button class="secondary" id="mno">Cancel</button></div>';
+function modal(inner,onOk,okText,danger){
+  $('mbox').innerHTML=inner+'<div class="btns"><button class="outline" id="mno">Cancel</button><button class="'+(danger?'danger':'primary')+'" id="mok">'+esc(okText)+'</button></div>';
   $('modal').style.display='flex';
   $('mno').onclick=function(){$('modal').style.display='none'};
   $('mok').onclick=function(){$('modal').style.display='none';onOk()};
@@ -160,35 +219,35 @@ function modal(html,onOk,okText,danger){
 $('list').addEventListener('click',function(e){
   var b=e.target.closest('button[data-a]');
   if(b){e.stopPropagation();var a=b.getAttribute('data-a'),id=b.getAttribute('data-id');
-    if(a==='details'){open[id]=true;vs.postMessage({type:'details',id:id});return}
-    if(a==='install'||a==='repair'||a==='update'||a==='uninstall'){S.local[id]=true;render()}
+    if(a==='install'||a==='repair'||a==='update'||a==='uninstall'){S.local[id]=true;setTimeout(function(){delete S.local[id];render()},3000);render()}
     vs.postMessage({type:a,id:id});return}
-  var c=e.target.closest('[data-open]'); if(c){var id2=c.getAttribute('data-open');open[id2]=!open[id2];render()}
+  var n=e.target.closest('[data-na]'); if(n){var k=n.getAttribute('data-na');naOpen[k]=!naOpen[k];render();return}
+  if(e.target.closest('details,pre,.more'))return;
+  var c=e.target.closest('[data-open]'); if(c){var id2=c.getAttribute('data-open');open[id2]=!open[id2];if(open[id2])vs.postMessage({type:'details',id:id2});render()}
 });
-document.querySelectorAll('.tab').forEach(function(t){t.onclick=function(){document.querySelectorAll('.tab').forEach(function(x){x.classList.remove('on')});t.classList.add('on');group=t.getAttribute('data-g');render()}});
-$('q').oninput=function(){term=this.value;render()};
-$('refresh').onclick=function(){vs.postMessage({type:'refresh'})};
-$('lists').onclick=function(e){e.preventDefault();vs.postMessage({type:'updateLists'})};
-$('term').onclick=function(e){e.preventDefault();vs.postMessage({type:'terminal'})};
+document.querySelectorAll('.tab').forEach(function(t){t.onclick=function(){document.querySelectorAll('.tab').forEach(function(x){x.classList.remove('on')});t.classList.add('on');group=t.getAttribute('data-g');window.scrollTo(0,0);render()}});
+function setSearch(on){searching=on;$('bar1').style.display=on?'none':'flex';$('bar2').style.display=on?'flex':'none';$('sf').style.display=on?'block':'none';$('tabs').style.display=on?'none':'flex';
+  if(on){$('sf').value='';term='';setTimeout(function(){$('sf').focus()},50)}else{term=''}render()}
+$('bsearch').onclick=function(){setSearch(true)}; $('bback').onclick=function(){setSearch(false)};
+$('sf').oninput=function(){term=this.value;render()};
+$('bmenu').onclick=function(e){e.stopPropagation();var m=$('menu');m.style.display=m.style.display==='block'?'none':'block'};
+document.addEventListener('click',function(){$('menu').style.display='none'});
+$('menu').addEventListener('click',function(e){var b=e.target.closest('button[data-m]');if(!b)return;var m=b.getAttribute('data-m');
+  vs.postMessage({type:m==='refresh'?'refresh':m==='lists'?'updateLists':'terminal'})});
 window.addEventListener('message',function(ev){
   var m=ev.data;
-  if(m.type==='state'){S.tools=m.tools;S.checking=m.checking;S.jobs=m.jobs||{};S.ts=m.ts;S.cached=m.cached;S.banner=m.banner||'';if(m.icons)S.icons=m.icons;Object.keys(S.local).forEach(function(k){if(S.jobs[k])delete S.local[k]});render()}
-  else if(m.type==='logStart'){$('logt').textContent=m.title;$('logp').textContent='';$('log').style.display='block'}
-  else if(m.type==='log'){var p=$('logp');p.textContent+=m.line+'\\n';p.scrollTop=p.scrollHeight}
+  if(m.type==='state'){S.tools=m.tools;S.checking=m.checking;S.jobs=m.jobs||{};S.ts=m.ts;S.cached=m.cached;S.banner=m.banner||'';if(m.icons)S.icons=m.icons;S.local={};render()}
+  else if(m.type==='sizes'){S.sizes[m.id]=m.data;render()}
   else if(m.type==='toast'){S.local={};toast(m.text,m.kind);render()}
-  else if(m.type==='details'){var d=m.d;details[d.id]=[
-    'Status: '+d.status+(d.version?'  Version: '+d.version:''),
-    d.path?'Program: '+d.path+(d.realpath&&d.realpath!==d.path?' -> '+d.realpath:''):'Program: not found',
-    d.arch?'Architecture: '+d.arch:'', d.source?'Installed by: '+d.source:'',
-    'Packages: '+d.pkgs.join(', '),'Terminal equivalent: '+d.terminalEquivalent,
-    d.verifyOut?'Check output: '+d.verifyOut:'',(d.log&&d.log.length)?'\\nLast operation log:\\n'+d.log.join('\\n'):''].filter(Boolean).join('\\n');open[d.id]=true;render()}
+  else if(m.type==='details'){S.details[m.d.id]=m.d;open[m.d.id]=true;render()}
   else if(m.type==='confirm'){
     if(m.kind==='deps'){var names=m.deps.map(function(x){return esc(x.name)}).join(', ');
       modal('<b>'+esc(m.name)+' needs '+names+'</b><p>'+names+' is not installed yet. Install it first, then '+esc(m.name)+'?</p>',function(){vs.postMessage({type:'install',id:m.id,withDeps:true})},'Install both',false)}
     else if(m.kind==='remove'){
-      modal('<b>Uninstall '+esc(m.name)+'?</b><p>Packages that will be removed:</p><div class="det">'+esc(m.packages.join('\\n'))+'</div>'+
-        (m.affected.length?'<p style="color:#ffb74d">&#9888; These installed tools may stop working: '+esc(m.affected.join(', '))+'</p>':'')+
-        '<p class="meta">Your projects and settings are not touched.</p>',function(){vs.postMessage({type:'uninstall',id:m.id,confirmed:true})},'Uninstall',true)}
+      var shown=m.packages.slice(0,6), restN=m.packages.length-shown.length;
+      modal('<b>Uninstall '+esc(m.name)+'?</b><p style="opacity:.85">This removes:</p><div style="font-size:12px;word-break:break-all">'+shown.map(esc).join('<br>')+(restN>0?'<br>and '+restN+' more':'')+'</div>'+
+        (m.affected.length?'<p style="color:#ffb74d">These installed tools may stop working: '+esc(m.affected.join(', '))+'</p>':'')+
+        '<p style="font-size:12px;opacity:.7">Your projects and settings are not touched. No internet is needed.</p>',function(){vs.postMessage({type:'uninstall',id:m.id,confirmed:true})},'Uninstall',true)}
   }
 });
 vs.postMessage({type:'ready'});

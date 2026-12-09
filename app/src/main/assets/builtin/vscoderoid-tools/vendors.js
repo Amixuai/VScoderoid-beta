@@ -5,6 +5,7 @@
  * -> symlinks in /usr/local/bin (so the terminal sees it at once). Nothing is installed if the checksum is missing or wrong.
  */
 const https = require('https');
+const http = require('http');
 const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
@@ -18,16 +19,24 @@ function get(url, opts, depth) {
   opts = opts || {}; depth = depth || 0;
   return new Promise((resolve, reject) => {
     if (depth > 6) return reject(new Error('Too many redirects: ' + url));
-    const req = https.get(url, { headers: Object.assign({}, UA, opts.headers || {}) }, (res) => {
+    if (opts.signal && opts.signal.aborted) return reject(new Error('cancelled'));
+    const mod = url.startsWith('http://') ? http : https;
+    const req = mod.get(url, { headers: Object.assign({}, UA, opts.headers || {}), method: opts.method || 'GET' }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume(); return resolve(get(new URL(res.headers.location, url).toString(), opts, depth + 1));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode + ' for ' + url)); }
       resolve(res);
     });
+    if (opts.signal) opts.signal.addEventListener('abort', () => req.destroy(new Error('cancelled')), { once: true });
     req.setTimeout(30000, () => req.destroy(new Error('Timeout: ' + url)));
     req.on('error', reject);
   });
+}
+/** Size in bytes from the server, without downloading (null if the server does not say). */
+async function headSize(url) {
+  try { const res = await get(url, { headers: { Range: 'bytes=0-0' } }); const cr = /\/(\d+)$/.exec(res.headers['content-range'] || ''); const n = cr ? +cr[1] : parseInt(res.headers['content-length'] || '0', 10); res.destroy(); return n > 1 ? n : null; }
+  catch (e) { return null; }
 }
 async function text(url, opts) {
   const res = await get(url, opts);
@@ -36,15 +45,16 @@ async function text(url, opts) {
 async function json(url, opts) { return JSON.parse(await text(url, opts)); }
 
 /** Streams to disk, hashing on the fly. onProgress(done, total|0). */
-async function download(url, dest, onProgress) {
+async function download(url, dest, onProgress, signal) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  const res = await get(url);
+  const res = await get(url, { signal });
   const total = parseInt(res.headers['content-length'] || '0', 10);
   const hash = crypto.createHash('sha256'); let done = 0;
   await new Promise((ok, bad) => {
     const out = fs.createWriteStream(dest);
     res.on('data', (d) => { hash.update(d); done += d.length; onProgress && onProgress(done, total); });
     res.on('error', bad); out.on('error', bad); out.on('finish', ok); res.pipe(out);
+    if (signal) signal.addEventListener('abort', () => { res.destroy(new Error('cancelled')); out.destroy(); }, { once: true });
   });
   return { sha256: hash.digest('hex'), bytes: done };
 }
@@ -101,6 +111,39 @@ const V = {
       return { version: ver, url: a.browser_download_url, sha256: s, kind: 'zip', strip: 1 };
     }
   },
+  deno: {
+    bins: [{ name: 'deno', rel: 'deno' }], needs: ['unzip'],
+    async resolve() {
+      const r = await json('https://api.github.com/repos/denoland/deno/releases/latest');
+      const file = 'deno-aarch64-unknown-linux-gnu.zip';
+      const a = r.assets.find((x) => x.name === file), h = r.assets.find((x) => x.name === file + '.sha256sum');
+      if (!a || !h) throw new Error('Deno ' + r.tag_name + ' has no linux-arm64 archive or checksum');
+      const s = sha(await text(h.browser_download_url)); if (!s) throw new Error('Unreadable checksum for ' + file);
+      return { version: r.tag_name.replace(/^v/, ''), url: a.browser_download_url, sha256: s, kind: 'zip', strip: 0, chmod: ['deno'] };
+    }
+  },
+  bun: {
+    bins: [{ name: 'bun', rel: 'bun' }], needs: ['unzip'],
+    async resolve() {
+      const r = await json('https://api.github.com/repos/oven-sh/bun/releases/latest');
+      const file = 'bun-linux-aarch64.zip';
+      const a = r.assets.find((x) => x.name === file), h = r.assets.find((x) => x.name === 'SHASUMS256.txt');
+      if (!a || !h) throw new Error('Bun ' + r.tag_name + ' has no linux-aarch64 archive or checksum list');
+      const s = shaFor(await text(h.browser_download_url), file); if (!s) throw new Error('No checksum for ' + file);
+      return { version: r.tag_name.replace(/^bun-v/, ''), url: a.browser_download_url, sha256: s, kind: 'zip', strip: 1, chmod: ['bun'] };
+    }
+  },
+  uv: {
+    bins: [{ name: 'uv', rel: 'uv' }, { name: 'uvx', rel: 'uvx' }], needs: [],
+    async resolve() {
+      const r = await json('https://api.github.com/repos/astral-sh/uv/releases/latest');
+      const file = 'uv-aarch64-unknown-linux-gnu.tar.gz';
+      const a = r.assets.find((x) => x.name === file), h = r.assets.find((x) => x.name === file + '.sha256');
+      if (!a || !h) throw new Error('uv ' + r.tag_name + ' has no linux-arm64 archive or checksum');
+      const s = sha(await text(h.browser_download_url)); if (!s) throw new Error('Unreadable checksum for ' + file);
+      return { version: r.tag_name.replace(/^v/, ''), url: a.browser_download_url, sha256: s, kind: 'tgz', strip: 1 };
+    }
+  },
   // Microsoft's own installer script: downloads from Microsoft's CDN and verifies the archive checksum itself.
   dotnet: { bins: [{ name: 'dotnet', rel: 'dotnet' }], needs: [], libs: true, script: true }
 };
@@ -109,4 +152,4 @@ function dirOf(id) { return path.join(ROOT, id); }
 function linksOf(id) { return V[id].bins.map((b) => path.join(BIN, b.name)); }
 const isVendor = (id) => !!V[id];
 
-module.exports = { V, isVendor, get, text, json, download, dirOf, linksOf, ROOT, BIN, DL };
+module.exports = { V, isVendor, get, text, json, download, headSize, dirOf, linksOf, ROOT, BIN, DL };

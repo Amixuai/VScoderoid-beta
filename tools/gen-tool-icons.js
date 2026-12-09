@@ -14,5 +14,7 @@ const res = {}, missing = [];
 for (const slug of new Set(catalog.map((t) => t.icon).filter(Boolean))) {
   if (bySlug[slug]) res[slug] = { path: bySlug[slug].path, hex: bySlug[slug].hex }; else missing.push(slug);
 }
+let keep = {}; try { keep = JSON.parse(fs.readFileSync(out, 'utf8')); } catch (e) {}
+for (const k of Object.keys(keep)) if (keep[k].paths) res[k] = keep[k];   // hand-curated multi-colour marks win
 fs.writeFileSync(out, JSON.stringify(res));
 console.log('logos written:', Object.keys(res).length, '| no logo available for:', missing.join(', ') || 'none');
