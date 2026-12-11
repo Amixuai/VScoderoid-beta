@@ -111,6 +111,7 @@ const V = {
       return { version: ver, url: a.browser_download_url, sha256: s, kind: 'zip', strip: 1 };
     }
   },
+  x86libs: { bins: [], custom: true },
   deno: {
     bins: [{ name: 'deno', rel: 'deno' }], needs: ['unzip'],
     async resolve() {

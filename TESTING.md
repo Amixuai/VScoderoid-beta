@@ -78,3 +78,6 @@ Mock-apt and headless-browser tests only (see REPORT_store_redesign.md). Phone t
 ## Dependency architecture round
 Mock-apt tests A-F and headless-browser checks: see REPORT_dependency_architecture.md. Phone tests (all UNTESTED):
 P1 install Node.js only -> TypeScript card unchanged - P2 uninstall Node.js with TypeScript installed -> dialog lists dependents - P3 `sudo apt install default-jdk` in the terminal -> Java card shows Downloading/Installing (terminal) - P4 same install from the card while the terminal one runs -> refused - P5 cancel the terminal download from the card - P6 install C then C++, uninstall C -> gcc stays - P7 uninstall shows red bar - P8 compile+run hello world in C and C++ - P9 check Details > "Installed automatically ... of: " after a terminal Java install.
+
+## Box64 round
+Logic tests only (see REPORT_box64.md). Phone tests B1-B8: UNTESTED.

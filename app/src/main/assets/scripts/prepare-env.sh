@@ -32,4 +32,28 @@ if ! command -v sudo >/dev/null 2>&1; then
   printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -u|-g) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac; done\nexec "$@"\n' > /usr/local/bin/sudo
   chmod +x /usr/local/bin/sudo
 fi
+
+# run-x86: picks the right way to run a program by its ELF machine type. ARM64 runs natively (never through Box64),
+# x86_64 runs through Box64 (only for that one command, no background service), anything else is reported honestly.
+cat > /usr/local/bin/run-x86 <<'RUNX'
+#!/bin/sh
+f="$1"; [ -n "$f" ] || { echo "usage: run-x86 <program> [args]" >&2; exit 2; }
+shift
+p=$(command -v -- "$f" 2>/dev/null) || p="$f"
+[ -f "$p" ] || { echo "run-x86: '$f' not found" >&2; exit 127; }
+magic=$(head -c 4 "$p" | od -An -tx1 | tr -d ' \n')
+if [ "$magic" != "7f454c46" ]; then exec "$p" "$@"; fi          # script or other: run as usual
+mach=$(od -An -tx1 -j18 -N2 "$p" | tr -d ' \n')
+case "$mach" in
+  b700) exec "$p" "$@" ;;                                          # AArch64: native
+  3e00)                                                            # x86_64: Box64
+    command -v box64 >/dev/null 2>&1 || { echo "run-x86: '$f' is an x86_64 program. Install Box64 in Tools & Runtimes first." >&2; exit 126; }
+    X=/usr/local/lib/vscoderoid/x86libs
+    [ -d "$X/lib/x86_64-linux-gnu" ] && export BOX64_LD_LIBRARY_PATH="$X/lib/x86_64-linux-gnu:$X/usr/lib/x86_64-linux-gnu${BOX64_LD_LIBRARY_PATH:+:$BOX64_LD_LIBRARY_PATH}"
+    export BOX64_NOBANNER=1 BOX64_LOG=0
+    exec box64 "$p" "$@" ;;
+  *) echo "run-x86: '$f' is an ELF program for another CPU (machine 0x$mach); it cannot be run here." >&2; exit 126 ;;
+esac
+RUNX
+chmod +x /usr/local/bin/run-x86
 exit 0

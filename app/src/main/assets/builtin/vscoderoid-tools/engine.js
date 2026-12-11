@@ -129,11 +129,12 @@ async function scan(list, onPartial) {
     const aptMain = !!(main && dp.get(main) && dp.get(main).installed);
     let altUsed = null;
     let found = t.bins.length > 0 && t.bins.every((b) => bn.has(b));
+    if (t.probe) found = fs.existsSync(t.probe);
     if (!found && t.alt) { altUsed = t.alt.find((a) => a.bins.every((b) => bn.has(b))) || null; if (altUsed) found = true; }
     const spec = altUsed || t;
     const p0 = main ? pol.get(main) : null;
     const allCand = apt.length > 0 && apt.every((p) => pol.get(p) && pol.get(p).candidate);
-    const path = found ? bn.get(spec.bins[0]) : null;
+    const path = found ? (t.probe || bn.get(spec.bins[0])) : null;
     const r = {
       id: t.id, group: t.group, name: t.name, desc: t.desc, icon: t.icon, note: t.note || '', base: !!t.base,
       requires: t.requires, method: t.vendor ? 'official' : t.managed === 'npm' ? 'npm' : 'apt',
@@ -146,13 +147,13 @@ async function scan(list, onPartial) {
     r.viaAlt = !!altUsed; r._alt = altUsed; r._missing = (t.vendor || t.managed === 'npm') ? [] : apt.filter((p) => !(dp.get(p) && dp.get(p).installed));
     if (t.unsupported) { r.status = 'unsupported'; r.reason = t.unsupported; return r; }
     if (found) {
-      r.status = 'installed'; r.arch = elfArch(path); const real = realOf(path);
+      r.status = 'installed'; r.arch = t.foreignOk ? 'x86-64 (emulated)' : elfArch(path); const real = realOf(path);
       r.source = real.startsWith(vendors.ROOT) ? 'official' : t.managed === 'npm' ? 'npm' : aptMain ? 'apt'
         : /^\/root\/\.cargo\//.test(real) ? 'cargo' : /^\/root\/go\/|^\/usr\/local\/go\//.test(real) ? 'go' : /node_modules/.test(real) ? 'npm' : t.base ? 'base' : 'external';
       if (!altUsed && aptMain && p0 && p0.installed && p0.candidate && p0.installed !== p0.candidate) r.update = { installed: p0.installed, candidate: p0.candidate };
       if (!altUsed && !t.vendor && t.managed !== 'npm') { const kib = apt.filter((p) => !SHARED_PKGS.includes(p) && dp.get(p) && dp.get(p).installed).reduce((a, p) => a + dp.get(p).kib, 0); r.installedBytes = kib * 1024 || null; }
       r._dir = ownDir(t, real);
-      r._sig = spec.bins.map((b) => statSig(bn.get(b))).join('|') + '#' + (main && dp.get(main) ? dp.get(main).version : '') +
+      r._sig = (t.probe ? statSig(t.probe) : spec.bins.map((b) => statSig(bn.get(b))).join('|')) + '#' + (main && dp.get(main) ? dp.get(main).version : '') +
         '#' + t.requires.map((d) => byId(d).bins.map((b) => (bn.has(b) ? statSig(bn.get(b)) : 'none')).join(',')).join(';');
       return r;
     }
@@ -179,6 +180,7 @@ async function scan(list, onPartial) {
       if (c.ok) r.status = r.update ? 'update' : 'ready'; else failStatus(r);
       return;
     }
+    if (t.prep === 'box64' || t.id === 'x86libs') ensureX86Tests();
     const v = await timed(spec.ver || (spec.bins[0] + ' --version'), 25);
     r.version = parseVersion(r._alt ? {} : t, v.out);
     r.verifyOut = v.out.trim().split('\n').slice(0, 4).join('\n');
@@ -585,7 +587,62 @@ async function vendorInstall(t, job) {
   for (const b of v.bins) await sh('ln -sf ' + q(path.join(dir, b.rel)) + ' ' + q(path.join(vendors.BIN, b.name)));
   return null;
 }
+/** Tiny x86_64 test programs used to PROVE that Box64 (and the x86_64 libraries) really execute x86_64 code. */
+function ensureX86Tests() {
+  const dst = '/usr/local/lib/vscoderoid/box64';
+  try {
+    fs.mkdirSync(dst, { recursive: true });
+    for (const f of ['hello-x86_64', 'hello-dyn-x86_64']) { const to = path.join(dst, f); fs.copyFileSync(path.join(__dirname, 'x86', f), to); fs.chmodSync(to, 0o755); }
+  } catch (e) {}
+}
+/** Backup before Box64 is added: package list, apt config, shell setup. Rollback = Uninstall Box64 (+ x86_64 libraries). */
+async function backupBeforeBox64(job) {
+  const dir = '/root/.vscoderoid/backup/box64-' + new Date().toISOString().replace(/[:.]/g, '-');
+  const r = await sh('mkdir -p ' + q(dir) + ' && dpkg --get-selections > ' + q(dir + '/selections.txt') + ' 2>&1; cp -a /etc/apt ' + q(dir + '/apt-etc') + ' 2>&1; ' +
+    'cp -a /root/.vscoderoid/env.sh /root/.bashrc /root/.profile ' + q(dir) + ' 2>&1; ls /usr/local/bin > ' + q(dir + '/local-bin.txt') + ' 2>&1');
+  job.log('Backup written to ' + dir + (r.code === 0 ? '' : ' (some files missing: ' + r.out.trim().split('\n')[0] + ')'));
+}
+/** x86_64 libc/libstdc++ for dynamically linked x86_64 programs, from Debian's official amd64 packages (sha256 verified), kept in a private folder. */
+async function installX86Libs(job) {
+  const dir = vendors.dirOf('x86libs'); const BASE = 'https://deb.debian.org/debian/';
+  const e0 = await ensureCmd('xz', 'xz-utils', job); if (e0) return { err: e0 };
+  job.progress({ phase: 'preparing', stage: 'Preparing', percent: null });
+  const idx = path.join(vendors.DL, 'Packages.amd64.xz');
+  try { await vendors.download(BASE + 'dists/trixie/main/binary-amd64/Packages.xz', idx); } catch (e) { return { err: 'Cannot fetch the Debian amd64 package index: ' + e.message }; }
+  const items = parseAmd64Index((await sh('xz -dc ' + q(idx))).out, ['libc6', 'libgcc-s1', 'libstdc++6', 'zlib1g'], BASE);
+  const missing = ['libc6', 'libgcc-s1', 'libstdc++6', 'zlib1g'].filter((w) => !items.find((i) => i.name === w));
+  if (missing.length) return { err: 'Not found in the Debian amd64 index: ' + missing.join(', ') };
+  const ctl = new AbortController(); job.abort = () => ctl.abort();
+  const total = items.reduce((a, i) => a + i.size, 0); const got = new Map(); const meter = new Meter(job, 'downloading', 'Downloading');
+  for (const it of items) {
+    const f = path.join(vendors.DL, path.basename(it.url));
+    try {
+      const r = await vendors.download(it.url, f, (d) => { got.set(it.name, d); meter.update(Array.from(got.values()).reduce((a, b) => a + b, 0), total); }, ctl.signal);
+      if (r.sha256 !== it.sha) { try { fs.unlinkSync(f); } catch (e) {} job.abort = null; return { err: 'Checksum mismatch for ' + it.name + '; nothing was installed.' }; }
+      it.file = f;
+    } catch (e) { job.abort = null; return job.cancelled ? { cancelled: true } : { err: 'Download failed: ' + e.message }; }
+  }
+  job.abort = null; job.noCancel = true; job.cancelable = false;
+  job.progress({ phase: 'installing', stage: 'Installing', percent: null, speed: null, eta: null, done: null, total: null });
+  const nw = dir + '.new', old = dir + '.old';
+  const script = ['set -e', 'rm -rf ' + q(nw) + ' ' + q(old), 'mkdir -p ' + q(nw), ...items.map((i) => 'dpkg-deb -x ' + q(i.file) + ' ' + q(nw)),
+    'echo ' + q(items.find((i) => i.name === 'libc6').ver) + ' > ' + q(nw + '/.version'), '[ ! -d ' + q(dir) + ' ] || mv ' + q(dir) + ' ' + q(old), 'mv ' + q(nw) + ' ' + q(dir), 'rm -rf ' + q(old)].join('\n');
+  const r = await sh(script); job.noCancel = false;
+  for (const it of items) { try { fs.unlinkSync(it.file); } catch (e) {} }
+  if (r.code !== 0) { await sh('rm -rf ' + q(nw)); return { err: 'Unpacking failed: ' + r.out.trim().split('\n').slice(-3).join('\n') }; }
+  return null;
+}
+function parseAmd64Index(txt, want, base) {
+  const out = [];
+  for (const st of txt.split('\n\n')) {
+    const f = {}; for (const l of st.split('\n')) { const m = /^([A-Za-z0-9-]+): (.*)$/.exec(l); if (m) f[m[1]] = m[2]; }
+    if (want.includes(f.Package) && f.Filename && f.SHA256) out.push({ name: f.Package, ver: f.Version, url: base + f.Filename, sha: f.SHA256.toLowerCase(), size: +f.Size });
+  }
+  return out;
+}
 async function installOne(t, st, job, dep, mode) {
+  if (t.prep === 'box64') await backupBeforeBox64(job);
+  if (t.vendor === 'x86libs') return installX86Libs(job);
   if (t.vendor) return vendorInstall(t, job);
   if (t.managed === 'npm') {
     job.noCancel = true; job.cancelable = false;
@@ -717,6 +774,7 @@ async function removeTool(t, st, job, ignore) {
     return r.code === 0 ? {} : { err: explain(r.out) };
   });
   if (res.err) return { ok: false, message: res.err };
+  for (const x of t.extraRemove || []) await sh('rm -rf ' + q(x));
   return afterRemove(t, job);
 }
 /** After removal: re-check the REAL state. Success only if the program is really gone. */
@@ -829,5 +887,5 @@ async function details(id) {
 module.exports = {
   CATALOG, detectAll, detectOne, fingerprint, submit, cancel, jobsView, planInstall, previewUninstall, details, sizes, interruptedOperation,
   externalOps, onState: (f) => listeners.state.add(f), onLog: (f) => listeners.log.add(f), dpkgState, aptProcs, lastStates,
-  _t: { parseDpkg, parsePolicy, parseBins, parseVersion, parseAudit, elfArch, parseSim, parseUris, explain, toBytes }
+  _t: { parseAmd64Index, parseDpkg, parsePolicy, parseBins, parseVersion, parseAudit, elfArch, parseSim, parseUris, explain, toBytes }
 };
