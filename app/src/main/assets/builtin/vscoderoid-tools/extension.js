@@ -42,10 +42,19 @@ async function refresh(force) {
   if (pending) { pending = false; refresh(true); }
 }
 function scheduleRefresh(ms) { clearTimeout(debounce); debounce = setTimeout(() => refresh(true), ms || 1200); }
+let lastExt = '', tick = 0;
 function startPolling() {
   stopPolling();
-  // Only while the manager is visible: one stat() round every few seconds, a full check only when something changed.
-  poller = setInterval(() => { if (!Object.keys(engine.jobsView()).length && engine.fingerprint() !== lastFp) refresh(true); }, 4000);
+  // Only while the manager is visible. Every 1.5 s: look for apt operations started in the terminal (cheap /proc read) so the card
+  // shows them live; every ~4.5 s: one stat() round, and a full check only when something on disk changed.
+  poller = setInterval(() => {
+    const ext = engine.externalOps(); const sig = JSON.stringify(ext);
+    if (sig !== lastExt) {
+      const ended = lastExt && Object.keys(JSON.parse(lastExt)).some((k) => !ext[k]);
+      lastExt = sig; pushState(); if (ended) scheduleRefresh(800);
+    }
+    if (++tick % 3 === 0 && !Object.keys(engine.jobsView()).length && engine.fingerprint() !== lastFp) refresh(true);
+  }, 1500);
 }
 function stopPolling() { if (poller) clearInterval(poller); poller = null; }
 
@@ -79,7 +88,9 @@ function submit(kind, id, opts) {
     }
     refresh(true);
   });
-  if (r.duplicate) {
+  if (r.duplicate && r.external) {
+    post({ type: 'toast', text: name + ' is already being ' + (r.kind === 'uninstall' ? 'uninstalled' : 'installed') + ' from the terminal. Wait for it to finish or cancel it here.', kind: 'warn' });
+  } else if (r.duplicate) {
     const now = { install: 'being installed', repair: 'being repaired', update: 'being updated', uninstall: 'being uninstalled', updateLists: 'busy' }[r.kind] || 'busy';
     post({ type: 'toast', text: name + ' is ' + now + ' right now. Wait until it finishes.', kind: 'warn' });
   }
@@ -114,10 +125,10 @@ async function handle(m) {
         const p = await engine.previewUninstall(m.id);
         if (p.notInstalled) { post({ type: 'toast', text: p.notInstalled, kind: 'warn' }); refresh(true); return; }
         if (p.blocked) post({ type: 'toast', text: p.blocked, kind: 'warn' });
-        else post({ type: 'confirm', kind: 'remove', id: m.id, name: p.confirm.name, packages: p.confirm.packages, affected: p.confirm.affected });
+        else post({ type: 'confirm', kind: 'remove', id: m.id, name: p.confirm.name, packages: p.confirm.packages, affected: p.confirm.affected, dependents: p.confirm.dependents || [], sharedWith: p.confirm.sharedWith || [], kept: p.confirm.kept || [] });
         return;
       }
-      submit('uninstall', m.id, { confirmed: true }); break;
+      submit('uninstall', m.id, { confirmed: true, alsoRemove: m.alsoRemove || [] }); break;
     }
     case 'updateLists': submit('updateLists', null, {}); break;
   }

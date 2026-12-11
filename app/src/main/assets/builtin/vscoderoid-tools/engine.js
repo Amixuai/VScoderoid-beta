@@ -34,6 +34,7 @@ const ARCH_OPT = '-o Dir::Cache::Archives=' + q(E.arch);
 const APT = 'apt-get -o DPkg::Lock::Timeout=180 -o APT::Sandbox::User=root -o Dpkg::Options::=--force-confold -y';
 const APT_PROCS = ['apt', 'apt-get', 'aptitude', 'dpkg', 'unattended-upgr'];
 const MAX_ACTIVE = 3;
+try { fs.mkdirSync(path.join(E.arch, 'partial'), { recursive: true }); } catch (e) { /* created again before every apt step */ }
 
 function sh(cmd, opts) {
   opts = opts || {};
@@ -109,7 +110,7 @@ async function scan(list, onPartial) {
   const arch = (await sh('dpkg --print-architecture 2>/dev/null')).out.trim();
   const archOk = arch === 'arm64';
   const pkgs = uniq(list.flatMap(allPkgs));
-  const needBins = uniq(list.flatMap((t) => t.bins.concat(t.requires.flatMap((d) => byId(d).bins))));
+  const needBins = uniq(list.flatMap((t) => t.bins.concat((t.alt || []).flatMap((a) => a.bins), t.requires.flatMap((d) => byId(d).bins))));
   const [dpR, polR, binR, listsR, audR] = await Promise.all([
     pkgs.length ? sh("dpkg-query -W -f='${Package}\\t${db:Status-Abbrev}\\t${Version}\\t${Installed-Size}\\n' " + pkgs.map(q).join(' ') + ' 2>/dev/null') : { out: '' },
     pkgs.length ? sh('apt-cache policy ' + pkgs.map(q).join(' ') + ' 2>/dev/null') : { out: '' },
@@ -126,25 +127,32 @@ async function scan(list, onPartial) {
     if (t.aptAny) apt = t.aptAny.find((s) => dp.get(s[0]) && dp.get(s[0]).installed) || t.aptAny.find((s) => s.every((p) => pol.get(p) && pol.get(p).candidate)) || t.aptAny[0];
     const main = apt[0];
     const aptMain = !!(main && dp.get(main) && dp.get(main).installed);
-    const found = t.bins.length > 0 && t.bins.every((b) => bn.has(b));
+    let altUsed = null;
+    let found = t.bins.length > 0 && t.bins.every((b) => bn.has(b));
+    if (!found && t.alt) { altUsed = t.alt.find((a) => a.bins.every((b) => bn.has(b))) || null; if (altUsed) found = true; }
+    const spec = altUsed || t;
     const p0 = main ? pol.get(main) : null;
     const allCand = apt.length > 0 && apt.every((p) => pol.get(p) && pol.get(p).candidate);
-    const path = found ? bn.get(t.bins[0]) : null;
+    const path = found ? bn.get(spec.bins[0]) : null;
     const r = {
       id: t.id, group: t.group, name: t.name, desc: t.desc, icon: t.icon, note: t.note || '', base: !!t.base,
       requires: t.requires, method: t.vendor ? 'official' : t.managed === 'npm' ? 'npm' : 'apt',
       pkgs: t.vendor ? [] : t.managed === 'npm' ? [t.npm] : apt, status: 'not_installed', version: null, arch: null, path, source: null,
-      reason: '', update: null, verifyOut: '', archOk, listsOk, installedBytes: null
+      reason: '', update: null, verifyOut: '', archOk, listsOk, installedBytes: null,
+      via: altUsed ? altUsed.via : (t.toolchain || null), toolchain: t.toolchain || null,
+      usedBy: t.id === 'gcc' ? CATALOG.filter((x) => x.toolchain === 'GCC').map((x) => x.name)
+        : t.id === 'clang' ? CATALOG.filter((x) => (x.alt || []).some((a) => a.via === 'Clang')).map((x) => x.name) : []
     };
+    r.viaAlt = !!altUsed; r._alt = altUsed; r._missing = (t.vendor || t.managed === 'npm') ? [] : apt.filter((p) => !(dp.get(p) && dp.get(p).installed));
     if (t.unsupported) { r.status = 'unsupported'; r.reason = t.unsupported; return r; }
     if (found) {
       r.status = 'installed'; r.arch = elfArch(path); const real = realOf(path);
       r.source = real.startsWith(vendors.ROOT) ? 'official' : t.managed === 'npm' ? 'npm' : aptMain ? 'apt'
         : /^\/root\/\.cargo\//.test(real) ? 'cargo' : /^\/root\/go\/|^\/usr\/local\/go\//.test(real) ? 'go' : /node_modules/.test(real) ? 'npm' : t.base ? 'base' : 'external';
-      if (aptMain && p0 && p0.installed && p0.candidate && p0.installed !== p0.candidate) r.update = { installed: p0.installed, candidate: p0.candidate };
-      if (!t.vendor && t.managed !== 'npm') { const kib = apt.filter((p) => !SHARED_PKGS.includes(p) && dp.get(p) && dp.get(p).installed).reduce((a, p) => a + dp.get(p).kib, 0); r.installedBytes = kib * 1024 || null; }
+      if (!altUsed && aptMain && p0 && p0.installed && p0.candidate && p0.installed !== p0.candidate) r.update = { installed: p0.installed, candidate: p0.candidate };
+      if (!altUsed && !t.vendor && t.managed !== 'npm') { const kib = apt.filter((p) => !SHARED_PKGS.includes(p) && dp.get(p) && dp.get(p).installed).reduce((a, p) => a + dp.get(p).kib, 0); r.installedBytes = kib * 1024 || null; }
       r._dir = ownDir(t, real);
-      r._sig = t.bins.map((b) => statSig(bn.get(b))).join('|') + '#' + (main && dp.get(main) ? dp.get(main).version : '') +
+      r._sig = spec.bins.map((b) => statSig(bn.get(b))).join('|') + '#' + (main && dp.get(main) ? dp.get(main).version : '') +
         '#' + t.requires.map((d) => byId(d).bins.map((b) => (bn.has(b) ? statSig(bn.get(b)) : 'none')).join(',')).join(';');
       return r;
     }
@@ -159,23 +167,32 @@ async function scan(list, onPartial) {
   });
   if (onPartial) onPartial(withDeps(base));
 
+  const failStatus = (r) => {
+    // A missing declared package is a partial install; Repair only when everything is there but it still does not work.
+    if (r._missing && r._missing.length && !r._alt) { r.status = 'partial'; r.reason = 'Incomplete: ' + r._missing.join(', ') + ' not installed.'; }
+    else { r.status = 'repair'; r.reason = 'The program exists but did not run correctly.'; }
+  };
   await pool(base.filter((r) => r.status === 'installed'), 5, async (r) => {
-    const t = byId(r.id); const c = vcache.get(r.id);
+    const t = byId(r.id); const spec = r._alt || t; const c = vcache.get(r.id);
     if (c && c.sig === r._sig) {
       r.version = c.version; r.verifyOut = c.out; if (c.bytes != null) r.installedBytes = c.bytes;
-      r.status = c.ok ? (r.update ? 'update' : 'ready') : 'repair'; if (!c.ok) r.reason = 'The program exists but did not run correctly.'; return;
+      if (c.ok) r.status = r.update ? 'update' : 'ready'; else failStatus(r);
+      return;
     }
-    const v = await timed(t.ver || (t.bins[0] + ' --version'), 25);
-    r.version = parseVersion(t, v.out);
+    const v = await timed(spec.ver || (spec.bins[0] + ' --version'), 25);
+    r.version = parseVersion(r._alt ? {} : t, v.out);
     r.verifyOut = v.out.trim().split('\n').slice(0, 4).join('\n');
     let ok = v.code === 0 && !!r.version;
-    if (ok && t.verify) { const e = await timed(t.verify, 40); ok = e.code === 0; if (!ok) r.verifyOut = e.out.trim().split('\n').slice(-4).join('\n'); }
+    if (ok && spec.verify) { const e = await timed(spec.verify, 40); ok = e.code === 0; if (!ok) r.verifyOut = e.out.trim().split('\n').slice(-4).join('\n'); }
     if (r.arch === 'x86-64' || r.arch === 'x86') { ok = false; r.verifyOut = 'x86 program on an ARM64 system.'; }
     if (r._dir) r.installedBytes = (await duKiB(r._dir)) || null;
     vcache.set(r.id, { sig: r._sig, version: r.version, ok, out: r.verifyOut, bytes: r.installedBytes });
-    if (ok) r.status = r.update ? 'update' : 'ready'; else { r.status = 'repair'; r.reason = 'The program exists but did not run correctly.'; }
+    if (ok) r.status = r.update ? 'update' : 'ready'; else failStatus(r);
   });
-  base.forEach((r) => { delete r._sig; delete r._dir; });
+  // A program that cannot run because the runtime it needs is missing is "blocked", not "broken" (e.g. TypeScript without Node.js).
+  withDeps(base);
+  for (const r of base) if (r.status === 'repair' && r.path && r.missingDeps.length) { r.status = 'blocked'; r.reason = 'Needs ' + r.missingDeps.map((d) => d.name).join(', ') + '.'; }
+  base.forEach((r) => { delete r._sig; delete r._dir; delete r._alt; delete r._missing; });
   return withDeps(base);
 }
 const lastStates = new Map();
@@ -197,7 +214,7 @@ function depChain(t, st, seen) {
   for (const d of t.requires) { const s = st(d); if (s && s.status !== 'ready' && s.status !== 'update' && !seen.has(d)) { seen.add(d); out.push(...depChain(byId(d), st, seen), byId(d)); } }
   return out;
 }
-const isPresent = (s) => s && ['ready', 'update', 'repair', 'partial', 'installed'].includes(s.status);
+const isPresent = (s) => s && ['ready', 'update', 'repair', 'partial', 'installed', 'blocked'].includes(s.status);
 
 // ======================================================================= package manager health =========================
 function aptProcs() {
@@ -240,6 +257,56 @@ async function ensureAptHealthy(job) {
   return { ok: false, message: 'The package manager could not be repaired.\n' + explain(r1.out + '\n' + r2.out) + (st.summary ? '\n' + st.summary : '') };
 }
 
+// ======================================================================= operations started in the terminal ============
+const ppidOf = (pid) => { try { const st = fs.readFileSync(path.join(E.proc, String(pid), 'stat'), 'utf8'); return parseInt(st.slice(st.lastIndexOf(')') + 2).split(' ')[1], 10); } catch (e) { return 0; } };
+const isOurs = (pid) => { for (let p = pid, i = 0; p > 1 && i < 12; p = ppidOf(p), i++) if (p === process.pid) return true; return false; };
+const cmdlineOf = (pid) => { try { return fs.readFileSync(path.join(E.proc, String(pid), 'cmdline'), 'utf8').split('\0').filter(Boolean); } catch (e) { return []; } };
+function partialBytes() {
+  let n = 0;
+  for (const d of ['/var/cache/apt/archives/partial', path.join(E.arch, 'partial')]) { try { for (const f of fs.readdirSync(d)) { try { n += fs.statSync(path.join(d, f)).size; } catch (e) {} } } catch (e) {} }
+  return n;
+}
+/** apt/apt-get/aptitude processes that the USER started (not ours), mapped to catalogue tools by the packages on their command line. */
+function externalOps() {
+  const out = {};
+  let procs = [];
+  try { procs = fs.readdirSync(E.proc).filter((d) => /^\d+$/.test(d)).map(Number); } catch (e) { return out; }
+  const dpkgRunning = procs.some((pid) => { try { return fs.readFileSync(path.join(E.proc, String(pid), 'comm'), 'utf8').trim() === 'dpkg' && !isOurs(pid); } catch (e) { return false; } });
+  for (const pid of procs) {
+    let comm; try { comm = fs.readFileSync(path.join(E.proc, String(pid), 'comm'), 'utf8').trim(); } catch (e) { continue; }
+    if (!['apt', 'apt-get', 'aptitude'].includes(comm) || pid === process.pid || isOurs(pid)) continue;
+    const args = cmdlineOf(pid).slice(1); let verb = null; const pk = [];
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (a === '-o' || a === '-c' || a === '-t' || a === '-a' || a === '-r') { i++; continue; }
+      if (a.startsWith('-')) continue;
+      if (!verb) { verb = a; continue; }
+      pk.push(a.replace(/[:=\/].*$/, ''));
+    }
+    if (!verb || !['install', 'reinstall', 'remove', 'purge', 'autoremove', 'upgrade'].includes(verb)) continue;
+    const kind = ['remove', 'purge', 'autoremove'].includes(verb) ? 'uninstall' : 'install';
+    for (const t of CATALOG) {
+      if (t.vendor || t.managed === 'npm') continue;
+      if (!allPkgs(t).filter((p) => !SHARED_PKGS.includes(p)).some((p) => pk.includes(p))) continue;
+      const base = { state: 'running', kind, external: true, pid, percent: null, speed: null, eta: null, total: null };
+      out[t.id] = kind === 'uninstall'
+        ? Object.assign(base, { phase: 'uninstalling', stage: 'Uninstalling (terminal)', cancelable: false })
+        : dpkgRunning ? Object.assign(base, { phase: 'installing', stage: 'Installing (terminal)', cancelable: false })
+        : Object.assign(base, { phase: 'downloading', stage: 'Downloading (terminal)', done: partialBytes(), cancelable: true, pkgs: pk });
+    }
+  }
+  return out;
+}
+function cancelExternal(id) {
+  const x = externalOps()[id];
+  if (!x) return { ok: false, message: 'Nothing to cancel.' };
+  if (!x.cancelable) return { ok: false, message: 'The terminal installation is already writing packages. It cannot be cancelled safely; it will finish.' };
+  try { process.kill(x.pid, 'SIGINT'); } catch (e) { return { ok: false, message: 'Could not signal the terminal command: ' + e.message }; }
+  // remove only the partial files of THIS operation (named after its packages); valid cached packages are left alone
+  setTimeout(() => { if (!aptProcs().length) for (const d of ['/var/cache/apt/archives/partial']) { try { for (const f of fs.readdirSync(d)) if ((x.pkgs || []).some((p) => f.startsWith(p + '_'))) fs.unlinkSync(path.join(d, f)); } catch (e) {} } }, 2500);
+  return { ok: true, external: true };
+}
+
 // ======================================================================= job queue =======================================
 const jobs = []; let active = 0; const listeners = { state: new Set(), log: new Set() }; const lastLogs = new Map(); let emitTimer = null;
 const lane = { busy: false, q: [] };
@@ -248,7 +315,7 @@ function emitState(now) {
   if (!emitTimer) emitTimer = setTimeout(() => { emitTimer = null; listeners.state.forEach((f) => f()); }, 300);
 }
 function jobsView() {
-  const o = {}; let pos = 0;
+  const o = externalOps(); let pos = 0;
   for (const j of jobs) o[j.id] = Object.assign({ state: j.state, kind: j.kind, cancelable: j.state === 'waiting' || !!j.cancelable }, j.prog, j.state === 'waiting' ? { position: ++pos } : {});
   return o;
 }
@@ -260,6 +327,8 @@ function submit(kind, id, opts, onDone) {
   const key = id || '*';
   const ex = jobs.find((j) => j.id === key);
   if (ex) return { duplicate: true, kind: ex.kind };
+  const xt = externalOps()[key];
+  if (xt) return { duplicate: true, kind: xt.kind, external: true };
   const job = {
     kind, id: key, opts: opts || {}, onDone, state: 'waiting', prog: { phase: 'waiting', stage: 'Waiting' }, logs: [], cancelable: false, cancelled: false,
     log(l) { this.logs.push(l); if (this.logs.length > 600) this.logs.shift(); listeners.log.forEach((f) => f(this.id, l)); },
@@ -273,7 +342,7 @@ function submit(kind, id, opts, onDone) {
 }
 function cancel(id) {
   const j = jobs.find((x) => x.id === id);
-  if (!j) return { ok: false, message: 'Nothing to cancel.' };
+  if (!j) return cancelExternal(id);
   if (j.state === 'waiting') { jobs.splice(jobs.indexOf(j), 1); emitState(true); return { ok: true }; }
   if (!j.cancelable) return { ok: false, message: 'This step cannot be cancelled safely (the package manager is writing). It will finish in a moment.' };
   j.cancelled = true;
@@ -412,6 +481,7 @@ function cleanupDebs(items) { for (const it of items) { try { fs.unlinkSync(path
 function stageOf(msg, fallback) { return /Unpack|Preparing/i.test(msg) ? 'Installing' : /Setting up|Configur|Processing triggers/i.test(msg) ? 'Configuring' : fallback; }
 
 async function aptInstall(pkgs, job, mode, label, dep) {
+  try { fs.mkdirSync(path.join(E.arch, 'partial'), { recursive: true }); } catch (e) {}
   const flag = mode === 'reinstall' ? '--reinstall ' : mode === 'upgrade' ? '--only-upgrade ' : '';
   const list = pkgs.map(q).join(' ');
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -561,6 +631,7 @@ const ops = {
       const e = outcome(await installOne(d, lastStates.get(d.id), job, true), d); if (e) return Object.assign(e, { message: e.cancelled ? 'Cancelled' : d.name + ' failed:\n' + e.message });
       const f = await verifyTool(d, job, d.name + ' ready'); if (!f.ok) return { ok: false, message: d.name + ' did not verify: ' + f.message };
     }
+    if (st.status === 'blocked') return verifyTool(t, job, t.name + ' is ready');          // its files were already there; only the runtime was missing
     const e = outcome(await installOne(t, st, job, false), t); if (e) return e;
     return verifyTool(t, job, t.name + ' is ready');
   },
@@ -590,30 +661,18 @@ const ops = {
   async uninstall(id, opts, job) {
     const t = byId(id); const st = await detectOne(id);
     if (!isPresent(st)) return { ok: true, message: t.name + ' is not installed. Nothing was removed.', noop: true };
-    if (t.vendor) {
-      job.noCancel = true; job.progress({ phase: 'uninstalling', stage: 'Uninstalling', percent: null, speed: null, eta: null, done: null, total: null });
-      await sh('rm -rf ' + q(vendors.dirOf(t.vendor)) + ' ' + vendors.linksOf(t.vendor).map(q).join(' '));
-      return afterRemove(t, job);
-    }
-    if (t.managed === 'npm') {
-      job.noCancel = true; job.progress({ phase: 'uninstalling', stage: 'Uninstalling', percent: null, speed: null, eta: null, done: null, total: null });
-      const r = await runLogged('npm uninstall -g ' + q(t.npm), job);
-      if (r.code !== 0) return { ok: false, message: explain(r.out) };
-      return afterRemove(t, job);
-    }
     job.noCancel = true; job.cancelable = false;
-    const targets = await removalTargets(t, st);
-    job.log('Removing packages: ' + targets.join(' '));
-    const res = await inLane(job, async () => {
-      const h = await ensureAptHealthy(job); if (!h.ok) return { err: h.message };
-      job.progress({ phase: 'uninstalling', stage: 'Uninstalling', percent: 0, speed: null, eta: null, done: null, total: null });
-      const r = await runLogged('exec ' + APT + ' -o APT::Status-Fd=3 remove --autoremove ' + targets.map(q).join(' '), job, 45 * 60 * 1000, {
-        fd3: (chunk) => { for (const l of chunk.split('\n')) { const m = /^pmstatus:([^:]*):([\d.]+):/.exec(l); if (m) job.progress({ phase: 'uninstalling', stage: 'Uninstalling', percent: parseFloat(m[2]) }); } }
-      });
-      return r.code === 0 ? {} : { err: explain(r.out) };
-    });
-    if (res.err) return { ok: false, message: res.err };
-    return afterRemove(t, job);
+    const deps = presentDependents(id);
+    const chosen = new Set(opts.alsoRemove || []);
+    const left = deps.filter((d) => !chosen.has(d.id));
+    if (left.length) return { ok: false, message: t.name + ' is still needed by ' + left.map((d) => d.name).join(', ') + '. Uninstall those first, or choose to remove them together.' };
+    const ignore = new Set([id, ...chosen]);
+    for (const d of deps) {                                   // deepest dependents first (they may need the runtime to uninstall)
+      const ds = await detectOne(d.id); if (!isPresent(ds)) continue;
+      job.log('Removing dependent tool first: ' + d.name);
+      const r = await removeTool(byId(d.id), ds, job, ignore); if (!r.ok) return { ok: false, message: d.name + ': ' + r.message };
+    }
+    return removeTool(t, st, job, ignore);
   },
   async updateLists(id, opts, job) {
     const r = await inLane(job, async () => {
@@ -624,6 +683,42 @@ const ops = {
     return r.err ? { ok: false, message: r.err } : { ok: true, message: 'Package lists updated.' };
   }
 };
+/** Installed catalogue tools that need `id` to run (transitively), deepest first. */
+function presentDependents(id) {
+  const out = []; const depth = new Map();
+  if (id === 'gcc') return CATALOG.filter((x) => x.toolchain === 'GCC' && isPresent(lastStates.get(x.id))).map((x) => ({ id: x.id, name: x.name }));
+  const walk = (cur, d) => { for (const x of CATALOG) if (x.requires.includes(cur) && isPresent(lastStates.get(x.id)) && !(depth.has(x.id) && depth.get(x.id) >= d)) { depth.set(x.id, d); out.push(x); walk(x.id, d + 1); } };
+  walk(id, 1);
+  return uniq(out).sort((a, b) => depth.get(b.id) - depth.get(a.id)).map((x) => ({ id: x.id, name: x.name }));
+}
+async function removeTool(t, st, job, ignore) {
+  if (t.vendor) {
+    job.progress({ phase: 'uninstalling', stage: 'Uninstalling', percent: null, speed: null, eta: null, done: null, total: null });
+    await sh('rm -rf ' + q(vendors.dirOf(t.vendor)) + ' ' + vendors.linksOf(t.vendor).map(q).join(' '));
+    return afterRemove(t, job);
+  }
+  if (t.managed === 'npm') {
+    job.progress({ phase: 'uninstalling', stage: 'Uninstalling', percent: null, speed: null, eta: null, done: null, total: null });
+    const r = await runLogged('npm uninstall -g ' + q(t.npm), job);
+    if (r.code !== 0) return { ok: false, message: explain(r.out) };
+    return afterRemove(t, job);
+  }
+  const plan = await removalTargets(t, st, ignore);
+  if (!plan.targets.length) {
+    return { ok: true, kept: true, message: t.name + ' shares its compiler/runtime packages with ' + (plan.sharedWith.join(', ') || 'another installed tool') + ', so they stay installed until nothing needs them.' };
+  }
+  job.log('Removing packages: ' + plan.targets.join(' ') + (plan.kept.length ? '\nKept (still needed): ' + plan.kept.join(' ') : ''));
+  const res = await inLane(job, async () => {
+    const h = await ensureAptHealthy(job); if (!h.ok) return { err: h.message };
+    job.progress({ phase: 'uninstalling', stage: 'Uninstalling', percent: 0, speed: null, eta: null, done: null, total: null });
+    const r = await runLogged('exec ' + APT + ' -o APT::Status-Fd=3 remove --autoremove ' + plan.targets.map(q).join(' '), job, 45 * 60 * 1000, {
+      fd3: (chunk) => { for (const l of chunk.split('\n')) { const m = /^pmstatus:([^:]*):([\d.]+):/.exec(l); if (m) job.progress({ phase: 'uninstalling', stage: 'Uninstalling', percent: parseFloat(m[2]) }); } }
+    });
+    return r.code === 0 ? {} : { err: explain(r.out) };
+  });
+  if (res.err) return { ok: false, message: res.err };
+  return afterRemove(t, job);
+}
 /** After removal: re-check the REAL state. Success only if the program is really gone. */
 async function afterRemove(t, job) {
   job.progress({ phase: 'verifying', stage: 'Verifying', percent: null });
@@ -632,8 +727,21 @@ async function afterRemove(t, job) {
   const own = await sh('dpkg -S ' + q(st.path) + ' 2>/dev/null | head -n1');
   return { ok: false, message: t.name + ' is still present at ' + st.path + (own.out.trim() ? ' (owned by ' + own.out.trim().split(':')[0] + ')' : '') + '. It may be provided by another installed tool or package.' };
 }
-/** Real removal targets: the tool's own packages PLUS the packages that actually own its programs (e.g. openjdk-*-jre-headless for Java). */
-async function removalTargets(t, st) {
+/** Packages that must stay because ANOTHER installed catalogue tool still needs them (dependency closure of the others). */
+async function keepSet(id, ignore) {
+  ignore = ignore || new Set([id]);
+  const others = CATALOG.filter((x) => !ignore.has(x.id) && !x.aggregate && !x.vendor && x.managed === 'apt' && isPresent(lastStates.get(x.id)) && !lastStates.get(x.id).viaAlt);
+  const pk = uniq(others.flatMap((x) => lastStates.get(x.id).pkgs));
+  if (!pk.length) return new Set();
+  const inst = await sh("dpkg-query -W -f='${Package} ${db:Status-Abbrev}\\n' " + pk.map(q).join(' ') + ' 2>/dev/null');
+  const have = inst.out.split('\n').filter((l) => / ii/.test(l)).map((l) => l.split(' ')[0]);
+  if (!have.length) return new Set();
+  const r = await sh('apt-cache depends --installed --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances ' + have.map(q).join(' ') + ' 2>/dev/null');
+  return new Set(r.out.split('\n').filter((l) => l && !/^\s/.test(l) && !/^</.test(l)).map((l) => l.trim().replace(/:\w+$/, '')));
+}
+/** Real removal targets: the tool's own packages PLUS the packages that own its programs (e.g. openjdk-*-jre-headless for Java),
+ *  MINUS anything another installed tool still needs (e.g. gcc while C++ is installed). */
+async function removalTargets(t, st, ignore) {
   const pk = st.pkgs.filter((p) => !SHARED_PKGS.includes(p));
   const paths = []; for (const b of t.bins) { const r = await sh('command -v ' + q(b)); const p = r.out.trim(); if (p) { paths.push(p); paths.push(realOf(p)); } }
   const owners = [];
@@ -641,24 +749,38 @@ async function removalTargets(t, st) {
     const r = await sh('dpkg -S ' + uniq(paths).map(q).join(' ') + ' 2>/dev/null');
     for (const l of r.out.split('\n')) { const m = /^(.+?): \//.exec(l); if (m) m[1].split(', ').forEach((n) => owners.push(n.replace(/:\w+$/, ''))); }
   }
-  const dpq = await sh("dpkg-query -W -f='${Package} ${db:Status-Abbrev}\\n' " + uniq(pk.concat(owners)).map(q).join(' ') + ' 2>/dev/null');
+  const want = uniq(pk.concat(owners));
+  const dpq = await sh("dpkg-query -W -f='${Package} ${db:Status-Abbrev}\\n' " + want.map(q).join(' ') + ' 2>/dev/null');
   const inst = new Set(dpq.out.split('\n').filter((l) => / ii/.test(l)).map((l) => l.split(' ')[0]));
-  return uniq(pk.concat(owners)).filter((p) => inst.has(p) && !SHARED_PKGS.includes(p));
+  const own = want.filter((p) => inst.has(p) && !SHARED_PKGS.includes(p));
+  const keep = await keepSet(t.id, ignore);
+  const targets = own.filter((p) => !keep.has(p)); const kept = own.filter((p) => keep.has(p));
+  let sharedWith = [];
+  if (kept.length) {
+    const rd = await sh('apt-cache rdepends --installed --no-recommends --no-suggests ' + kept.map(q).join(' ') + ' 2>/dev/null');
+    const names = new Set(rd.out.split('\n').filter((l) => /^\s+\S/.test(l)).map((l) => l.trim().replace(/^\|/, '')));
+    sharedWith = CATALOG.filter((x) => x.id !== t.id && !x.aggregate && !(ignore && ignore.has(x.id)) && isPresent(lastStates.get(x.id)) && lastStates.get(x.id).pkgs.some((p) => names.has(p) || kept.includes(p))).map((x) => x.name);
+  }
+  return { targets, kept, sharedWith };
 }
 async function previewUninstall(id) {
   const t = byId(id); const st = await detectOne(id);
   if (!isPresent(st)) return { notInstalled: t.name + ' is not installed. Nothing to remove.' };
   if (t.base) return { blocked: t.name + ' is part of the base system and is not removed here.' };
-  if (t.vendor) return { confirm: { id, name: t.name, packages: [vendors.dirOf(t.vendor), ...vendors.linksOf(t.vendor)], affected: affectedBy(id, []) } };
-  if (t.managed === 'npm') return { confirm: { id, name: t.name, packages: [t.npm + ' (npm global package)'], affected: [] } };
-  const targets = await removalTargets(t, st);
-  if (!targets.length) return { blocked: t.name + ' was not installed by a package; nothing the manager can safely remove (found at ' + st.path + ').' };
-  const sim = await sh(APT + ' -s remove --autoremove ' + targets.map(q).join(' ') + ' 2>/dev/null');
-  const removed = uniq((sim.out.match(/^Remv (\S+)/gm) || []).map((l) => l.split(' ')[1]));
-  const all = removed.length ? removed : targets;
-  const ess = await sh("dpkg-query -W -f='${Package} ${Essential}\\n' " + all.map(q).join(' ') + ' 2>/dev/null | grep " yes$"');
-  if (ess.out.trim()) return { blocked: 'Removing this would also remove essential system packages (' + ess.out.trim().replace(/ yes/g, '') + '). Cancelled.' };
-  return { confirm: { id, name: t.name, packages: all, affected: affectedBy(id, all) } };
+  const dependents = presentDependents(id);
+  if (t.vendor) return { confirm: { id, name: t.name, packages: [vendors.dirOf(t.vendor), ...vendors.linksOf(t.vendor)], affected: [], dependents, sharedWith: [] } };
+  if (t.managed === 'npm') return { confirm: { id, name: t.name, packages: [t.npm + ' (npm global package)'], affected: [], dependents, sharedWith: [] } };
+  const plan = await removalTargets(t, st);
+  if (!plan.targets.length && !plan.kept.length) return { blocked: t.name + ' was not installed by a package; nothing the manager can safely remove (found at ' + st.path + ').' };
+  let all = plan.targets;
+  if (plan.targets.length) {
+    const sim = await sh(APT + ' -s remove --autoremove ' + plan.targets.map(q).join(' ') + ' 2>/dev/null');
+    const removed = uniq((sim.out.match(/^Remv (\S+)/gm) || []).map((l) => l.split(' ')[1]));
+    all = removed.length ? removed : plan.targets;
+    const ess = await sh("dpkg-query -W -f='${Package} ${Essential}\\n' " + all.map(q).join(' ') + ' 2>/dev/null | grep " yes$"');
+    if (ess.out.trim()) return { blocked: 'Removing this would also remove essential system packages (' + ess.out.trim().replace(/ yes/g, '') + '). Cancelled.' };
+  }
+  return { confirm: { id, name: t.name, packages: all, affected: affectedBy(id, all), dependents, sharedWith: plan.sharedWith, kept: plan.kept } };
 }
 function affectedBy(id, removed) {
   return CATALOG.filter((x) => x.id !== id && lastStates.get(x.id) && ['ready', 'update'].includes(lastStates.get(x.id).status) &&
@@ -668,6 +790,7 @@ function affectedBy(id, removed) {
 // ======================================================================= sizes (before install) =========================
 const sizeCache = new Map();
 async function sizeOf(id) {
+  try { fs.mkdirSync(path.join(E.arch, 'partial'), { recursive: true }); } catch (e) {}
   const t = byId(id); const st = lastStates.get(id) || await detectOne(id);
   const key = fingerprint();
   const c = sizeCache.get(id); if (c && c.key === key) return c.data;
@@ -693,11 +816,18 @@ async function sizes(ids, cb) { await pool(ids, 2, async (id) => { try { const d
 async function details(id) {
   const t = byId(id); const st = await detectOne(id);
   const equiv = t.vendor ? 'official ' + t.name + ' release -> ' + vendors.dirOf(t.vendor) : t.managed === 'npm' ? 'npm install -g ' + t.npm : 'apt install ' + st.pkgs.join(' ');
-  return Object.assign({}, st, { realpath: st.path ? realOf(st.path) : null, terminalEquivalent: equiv, log: (lastLogs.get(id) || []).slice(-80) });
+  let autoInstalled = null, requiredBy = [];
+  if (st.method === 'apt' && st.pkgs.length && (st.status !== 'not_installed' && st.status !== 'unsupported' && st.status !== 'unknown')) {
+    const au = await sh('apt-mark showauto ' + st.pkgs.map(q).join(' ') + ' 2>/dev/null');
+    autoInstalled = au.out.split('\n').filter(Boolean).includes(st.pkgs[0]);
+    const rd = await sh('apt-cache rdepends --installed --no-recommends --no-suggests ' + q(st.pkgs[0]) + ' 2>/dev/null');
+    requiredBy = uniq(rd.out.split('\n').filter((l) => /^\s+\S/.test(l)).map((l) => l.trim().replace(/^\|/, '')).filter((n) => !st.pkgs.includes(n))).slice(0, 12);
+  }
+  return Object.assign({}, st, { realpath: st.path ? realOf(st.path) : null, terminalEquivalent: equiv, autoInstalled, requiredBy, log: (lastLogs.get(id) || []).slice(-80) });
 }
 
 module.exports = {
   CATALOG, detectAll, detectOne, fingerprint, submit, cancel, jobsView, planInstall, previewUninstall, details, sizes, interruptedOperation,
-  onState: (f) => listeners.state.add(f), onLog: (f) => listeners.log.add(f), dpkgState, aptProcs, lastStates,
+  externalOps, onState: (f) => listeners.state.add(f), onLog: (f) => listeners.log.add(f), dpkgState, aptProcs, lastStates,
   _t: { parseDpkg, parsePolicy, parseBins, parseVersion, parseAudit, elfArch, parseSim, parseUris, explain, toBytes }
 };

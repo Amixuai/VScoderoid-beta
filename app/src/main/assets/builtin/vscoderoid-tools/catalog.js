@@ -12,7 +12,9 @@
  *   base         : part of the base system, no Uninstall
  */
 const T = (o) => Object.assign({ managed: 'apt', apt: [], requires: [], bins: [], icon: null }, o);
-const verify = { c: "d=$(mktemp -d) && printf 'int main(void){return 0;}' > $d/t.c && gcc $d/t.c -o $d/t && $d/t; r=$?; rm -rf $d; exit $r",
+const verify = {
+  cclang: "d=$(mktemp -d) && printf 'int main(void){return 0;}' > $d/t.c && clang $d/t.c -o $d/t && $d/t; r=$?; rm -rf $d; exit $r",
+  cppclang: "d=$(mktemp -d) && printf 'int main(){return 0;}' > $d/t.cpp && clang++ $d/t.cpp -o $d/t && $d/t; r=$?; rm -rf $d; exit $r", c: "d=$(mktemp -d) && printf 'int main(void){return 0;}' > $d/t.c && gcc $d/t.c -o $d/t && $d/t; r=$?; rm -rf $d; exit $r",
   cpp: "d=$(mktemp -d) && printf 'int main(){return 0;}' > $d/t.cpp && g++ $d/t.cpp -o $d/t && $d/t; r=$?; rm -rf $d; exit $r" };
 
 module.exports = [
@@ -20,17 +22,19 @@ module.exports = [
   T({ id: 'python', group: 'lang', name: 'Python', desc: 'Python interpreter, pip and virtual environments', icon: 'python',
       apt: ['python3', 'python3-pip', 'python3-venv'], bins: ['python3'], ver: 'python3 --version', verify: "python3 -c \"print('Hello World')\"" }),
   T({ id: 'java', group: 'lang', name: 'Java', desc: 'OpenJDK • Java Development Kit', icon: 'java',
-      apt: ['default-jdk-headless'], bins: ['java', 'javac'], ver: 'java -version 2>&1', verify: 'javac -version' }),
+      aptAny: [['default-jdk-headless'], ['default-jdk']], bins: ['java', 'javac'], ver: 'java -version 2>&1', verify: 'javac -version' }),
   T({ id: 'nodejs', group: 'lang', name: 'Node.js', desc: 'JavaScript runtime with npm', icon: 'nodedotjs',
       apt: ['nodejs', 'npm'], bins: ['node'], ver: 'node --version', verify: "node -e \"console.log('ok')\"",
       note: 'This is your own Node.js. The IDE has a separate private one that is not on PATH.' }),
   T({ id: 'typescript', group: 'lang', name: 'TypeScript', desc: 'TypeScript compiler (npm package)', icon: 'typescript',
       managed: 'npm', npm: 'typescript', bins: ['tsc'], ver: 'tsc --version', requires: ['nodejs'] }),
-  T({ id: 'c', group: 'lang', name: 'C', desc: 'GCC • GNU C compiler', icon: 'c',
-      apt: ['gcc', 'libc6-dev'], bins: ['gcc'], ver: 'gcc --version | head -n1', verify: verify.c }),
-  T({ id: 'cpp', group: 'lang', name: 'C++', desc: 'G++ • GNU C++ compiler', icon: 'cplusplus',
-      apt: ['g++', 'libc6-dev'], bins: ['g++'], ver: 'g++ --version | head -n1', verify: verify.cpp }),
-  T({ id: 'objc', group: 'lang', name: 'Objective-C', desc: 'GCC Objective-C compiler', icon: null,
+  T({ id: 'c', group: 'lang', name: 'C', desc: 'C compiler (GCC or Clang)', icon: 'c', toolchain: 'GCC',
+      apt: ['gcc', 'libc6-dev'], bins: ['gcc'], ver: 'gcc --version | head -n1', verify: verify.c,
+      alt: [{ via: 'Clang', bins: ['clang'], ver: 'clang --version | head -n1', verify: verify.cclang }] }),
+  T({ id: 'cpp', group: 'lang', name: 'C++', desc: 'C++ compiler (GCC or Clang)', icon: 'cplusplus', toolchain: 'GCC',
+      apt: ['g++', 'libc6-dev'], bins: ['g++'], ver: 'g++ --version | head -n1', verify: verify.cpp,
+      alt: [{ via: 'Clang', bins: ['clang++'], ver: 'clang++ --version | head -n1', verify: verify.cppclang }] }),
+  T({ id: 'objc', group: 'lang', name: 'Objective-C', desc: 'Objective-C compiler (GCC)', icon: null, toolchain: 'GCC',
       apt: ['gobjc'], bins: ['gobjc'], ver: 'gobjc --version | head -n1' }),
   T({ id: 'csharp', group: 'lang', name: 'C#', desc: '.NET SDK • C# compiler and runtime', icon: 'dotnet',
       vendor: 'dotnet', bins: ['dotnet'], ver: 'dotnet --version', verify: 'dotnet --list-sdks',
@@ -68,7 +72,7 @@ module.exports = [
       apt: ['elixir'], bins: ['elixir'], ver: 'elixir --version 2>&1 | grep -m1 Elixir', verRe: 'Elixir (\\d+(?:\\.\\d+)+)' }),
   T({ id: 'erlang', group: 'lang', name: 'Erlang', desc: 'Erlang/OTP runtime', icon: 'erlang',
       apt: ['erlang'], bins: ['erl'], ver: "erl -noshell -eval 'io:format(\"~s\",[erlang:system_info(otp_release)]),halt().'", verRe: '(\\d+)' }),
-  T({ id: 'fortran', group: 'lang', name: 'Fortran', desc: 'GNU Fortran compiler', icon: 'fortran',
+  T({ id: 'fortran', group: 'lang', name: 'Fortran', desc: 'GNU Fortran compiler (GCC)', icon: 'fortran', toolchain: 'GCC',
       apt: ['gfortran'], bins: ['gfortran'], ver: 'gfortran --version | head -n1' }),
   T({ id: 'cobol', group: 'lang', name: 'COBOL', desc: 'GnuCOBOL compiler', icon: null,
       aptAny: [['gnucobol4'], ['gnucobol3'], ['gnucobol']], bins: ['cobc'], ver: 'cobc --version | head -n1' }),
@@ -158,8 +162,10 @@ module.exports = [
       apt: ['ninja-build'], bins: ['ninja'], ver: 'ninja --version' }),
   T({ id: 'meson', group: 'tool', name: 'Meson', desc: 'Fast, friendly build system', icon: 'mesonbuild',
       apt: ['meson'], bins: ['meson'], ver: 'meson --version' }),
-  T({ id: 'clang', group: 'tool', name: 'Clang', desc: 'LLVM C/C++ compiler', icon: 'llvm',
-      apt: ['clang'], bins: ['clang'], ver: 'clang --version | head -n1' }),
+  T({ id: 'gcc', group: 'tool', name: 'GCC Toolchain', aggregate: true, desc: 'GNU Compiler Collection: gcc and g++ (shared by C, C++, Objective-C, Fortran)', icon: 'gnu',
+      apt: ['gcc', 'g++', 'libc6-dev'], bins: ['gcc', 'g++'], ver: 'gcc --version | head -n1', verify: '( ' + verify.c + ' ) && ( ' + verify.cpp + ' )' }),
+  T({ id: 'clang', group: 'tool', name: 'Clang / LLVM', desc: 'LLVM toolchain: clang and clang++ (can also build C and C++)', icon: 'llvm',
+      apt: ['clang', 'libc6-dev'], bins: ['clang', 'clang++'], ver: 'clang --version | head -n1', verify: verify.cclang }),
   T({ id: 'gdb', group: 'tool', name: 'GDB', desc: 'GNU debugger', icon: null,
       apt: ['gdb'], bins: ['gdb'], ver: 'gdb --version | head -n1' }),
   T({ id: 'valgrind', group: 'tool', name: 'Valgrind', desc: 'Memory error detector and profiler', icon: null,

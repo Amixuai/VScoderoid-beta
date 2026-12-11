@@ -21,6 +21,9 @@ done
 
 [ -f /etc/apt/apt.conf.d/01-vscoderoid-proot ] || echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/01-vscoderoid-proot   # _apt cannot drop privileges under proot
 [ -f /etc/dpkg/dpkg.cfg.d/01-vscoderoid ] || echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/01-vscoderoid
+# Same minimal behaviour in the terminal as in Tools & Runtimes: apt does not silently add "recommended" packages
+# (this is how installing one tool used to drag in unrelated toolchains). Use --install-recommends if you want them.
+[ -f /etc/apt/apt.conf.d/02-vscoderoid-lean ] || printf 'APT::Install-Recommends "false";\nAPT::Install-Suggests "false";\n' > /etc/apt/apt.conf.d/02-vscoderoid-lean
 # no systemd inside PRoot: stop package scripts from trying to start services during install
 [ -f /usr/sbin/policy-rc.d ] || { printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d; }
 

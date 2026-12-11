@@ -43,6 +43,7 @@ header{position:sticky;top:0;z-index:5;background:var(--vscode-editor-background
 .prow{display:flex;justify-content:space-between;font-size:13px;font-weight:600}
 .track{height:5px;border-radius:3px;background:var(--vscode-panel-border,#444);margin:5px 0;overflow:hidden}
 .track i{display:block;height:100%;background:#42a5f5;width:0}
+.track i.red{background:#e53935}
 .nc{max-width:120px;text-align:right;font-size:11px;opacity:.7}
 .psub{font-size:12px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .spin{display:inline-block;width:11px;height:11px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-1px;margin-right:6px}
@@ -103,14 +104,15 @@ function progress(t,j){
     parts.push(tt?(d||'0 B')+' / '+tt:(d||'0 B')+' (size unknown)');
     parts.push(j.speed!=null?fmtB(j.speed)+'/s':'Calculating speed'); parts.push(fmtEta(j.eta)); sub=parts.join(' · ');
   } else if(j.phase==='installing'||j.phase==='uninstalling'){ sub=pct==null?'This can take a while':''; }
-  var bar=(pct!=null&&j.state!=='waiting')?'<div class="track"><i style="width:'+pct.toFixed(1)+'%"></i></div>':'<div class="track"></div>';
+  var bar=(pct!=null&&j.state!=='waiting')?'<div class="track"><i class="'+(j.kind==='uninstall'||j.phase==='uninstalling'?'red':'')+'" style="width:'+pct.toFixed(1)+'%"></i></div>':'<div class="track"></div>';
   var sp=(pct==null&&j.state!=='waiting')?'<span class="spin"></span>':'';
   return '<div class="prog"><div class="prow"><span>'+sp+esc(st)+'</span><span>'+right+'</span></div>'+bar+'<div class="psub">'+esc(sub)+'</div></div>';
 }
 function metaLine(t){
   var bits=[];
+  if(t.status==='blocked')return t.reason||'';
   if(t.status==='ready'||t.status==='update'||t.status==='repair'){
-    if(t.version)bits.push('v'+t.version); if(t.arch==='arm64')bits.push('arm64');
+    if(t.version)bits.push('v'+t.version); if(t.arch==='arm64')bits.push('arm64'); if(t.via)bits.push('via '+t.via);
     var ib=fmtB(t.installedBytes); if(ib)bits.push(ib);
     if(t.status==='update'&&t.update)bits.push('update '+t.update.candidate);
     return bits.join(' · ');
@@ -137,6 +139,7 @@ function actionHtml(t,j){
   var L=S.local[t.id]?' disabled':'';
   if(t.failed)return '<button class="primary" data-a="'+(t.failed.kind==='uninstall'?'uninstall':'install')+'" data-id="'+t.id+'"'+L+'>Retry</button>';
   if(t.status==='not_installed')return '<button class="primary" data-a="install" data-id="'+t.id+'"'+L+'>Install</button>';
+  if(t.status==='blocked'){var nm=(t.missingDeps||[]).map(function(d){return d.name}).join(', ');return '<button class="primary" data-a="install" data-id="'+t.id+'"'+L+'>Install '+esc(nm||'runtime')+'</button>'}
   if(t.status==='partial')return '<button class="primary" data-a="install" data-id="'+t.id+'"'+L+'>Finish install</button>';
   if(t.status==='update')return '<button class="primary" data-a="update" data-id="'+t.id+'"'+L+'>Update</button>';
   if(t.status==='repair')return '<button class="primary" data-a="repair" data-id="'+t.id+'"'+L+'>Repair</button>';
@@ -149,11 +152,12 @@ function more(t,j){
   if(!open[t.id])return '';
   var d=S.details[t.id], kv=[];
   if(d){
-    kv.push(['Status',({ready:'Ready',update:'Update available',repair:'Needs repair',partial:'Partially installed',not_installed:'Not installed',unsupported:'Not available',unknown:'Checking'})[d.status]||d.status]);
+    kv.push(['Status',({ready:'Ready',update:'Update available',repair:'Needs repair',partial:'Partially installed',not_installed:'Not installed',unsupported:'Not available',unknown:'Checking',blocked:'Needs another tool'})[d.status]||d.status]);
     if(d.version)kv.push(['Version',d.version]); if(d.arch)kv.push(['Architecture',d.arch]);
     if(d.installedBytes)kv.push(['Installed size',fmtB(d.installedBytes)]);
     if(d.path)kv.push(['Program',d.path+(d.realpath&&d.realpath!==d.path?' → '+d.realpath:'')]);
     if(d.source)kv.push(['Installed by',d.source]);
+    if(d.autoInstalled!=null)kv.push(['Installed',d.autoInstalled?'automatically, as a dependency'+(d.requiredBy&&d.requiredBy.length?' of: '+d.requiredBy.join(', '):''):'directly (chosen by you)']);
     kv.push(['Same as terminal',d.terminalEquivalent]);
     if(d.reason)kv.push(['Note',d.reason]); if(d.verifyOut&&d.status!=='ready')kv.push(['Check output',d.verifyOut]);
   }
@@ -161,7 +165,7 @@ function more(t,j){
   var logs=d&&d.log&&d.log.length?'<details><summary>Logs</summary><pre>'+esc(d.log.join('\\n'))+'</pre></details>':'';
   var b=[];
   if(!j&&(t.status==='ready'||t.status==='update')&&t.method!=='apt')b.push('<button class="outline" data-a="update" data-id="'+t.id+'">Check for update</button>');
-  if(!j&&!t.base&&(t.status==='ready'||t.status==='update'||t.status==='repair'||t.status==='partial'))b.push('<button class="danger" data-a="uninstall" data-id="'+t.id+'">Uninstall</button>');
+  if(!j&&!t.base&&(t.status==='ready'||t.status==='update'||t.status==='repair'||t.status==='partial'||t.status==='blocked'))b.push('<button class="danger" data-a="uninstall" data-id="'+t.id+'">Uninstall</button>');
   return '<div class="more">'+facts+(t.note?'<div class="kv"><b>Info</b><span>'+esc(t.note)+'</span></div>':'')+logs+(b.length?'<div class="row">'+b.join('')+'</div>':'')+'</div>';
 }
 function card(t){
@@ -171,8 +175,9 @@ function card(t){
   if(t.failed&&!j)prob='<div class="prob err">Installation failed: '+esc(t.failed.message.split('\\n').slice(-2).join(' '))+'</div>';
   else if(!j&&(t.status==='repair'||t.status==='partial')&&t.reason)prob='<div class="prob">'+esc(t.reason)+'</div>';
   var m=j?'':metaLine(t);
+  var uses=(!j&&t.usedBy&&t.usedBy.length)?'<div class="req">Used by '+esc(t.usedBy.join(', '))+'</div>':((!j&&t.toolchain&&t.status==='not_installed')?'<div class="req">Uses the shared '+esc(t.toolchain)+' toolchain</div>':'');
   return '<div class="card" data-open="'+t.id+'">'+logo(t)+'<div class="main"><div class="name">'+esc(t.name)+'</div>'+(m?'<div class="meta">'+esc(m)+'</div>':'')+
-    '<div class="desc">'+esc(t.desc)+'</div>'+req+prob+(j?progress(t,j):'')+more(t,j)+'</div><div class="act">'+actionHtml(t,j)+'</div></div>';
+    '<div class="desc">'+esc(t.desc)+'</div>'+uses+req+prob+(j?progress(t,j):'')+more(t,j)+'</div><div class="act">'+actionHtml(t,j)+'</div></div>';
 }
 function naCard(t){
   return '<div class="card na" data-open="'+t.id+'">'+logo(t)+'<div class="main"><div class="name">'+esc(t.name)+'</div><div class="desc">'+esc(t.reason||'Not available on this device.')+'</div></div></div>';
@@ -245,9 +250,14 @@ window.addEventListener('message',function(ev){
       modal('<b>'+esc(m.name)+' needs '+names+'</b><p>'+names+' is not installed yet. Install it first, then '+esc(m.name)+'?</p>',function(){vs.postMessage({type:'install',id:m.id,withDeps:true})},'Install both',false)}
     else if(m.kind==='remove'){
       var shown=m.packages.slice(0,6), restN=m.packages.length-shown.length;
-      modal('<b>Uninstall '+esc(m.name)+'?</b><p style="opacity:.85">This removes:</p><div style="font-size:12px;word-break:break-all">'+shown.map(esc).join('<br>')+(restN>0?'<br>and '+restN+' more':'')+'</div>'+
-        (m.affected.length?'<p style="color:#ffb74d">These installed tools may stop working: '+esc(m.affected.join(', '))+'</p>':'')+
-        '<p style="font-size:12px;opacity:.7">Your projects and settings are not touched. No internet is needed.</p>',function(){vs.postMessage({type:'uninstall',id:m.id,confirmed:true})},'Uninstall',true)}
+      var deps=(m.dependents||[]), body='<b>Uninstall '+esc(m.name)+'?</b>';
+      if(m.packages.length)body+='<p style="opacity:.85">This removes:</p><div style="font-size:12px;word-break:break-all">'+shown.map(esc).join('<br>')+(restN>0?'<br>and '+restN+' more':'')+'</div>';
+      if(m.kept&&m.kept.length)body+='<p style="font-size:13px">Shared with '+esc((m.sharedWith||[]).join(', ')||'another tool')+': '+esc(m.kept.join(', '))+' stays installed until nothing needs it.</p>';
+      if(!m.packages.length)body+='<p>Nothing is removed right now: everything '+esc(m.name)+' uses is still needed by '+esc((m.sharedWith||[]).join(', ')||'another tool')+'.</p>';
+      if(deps.length)body+='<label style="display:flex;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="alsoDeps" checked> <span>Also uninstall tools that need '+esc(m.name)+': '+esc(deps.map(function(d){return d.name}).join(', '))+'</span></label>';
+      if(m.affected&&m.affected.length&&!deps.length)body+='<p style="color:#ffb74d">These installed tools may stop working: '+esc(m.affected.join(', '))+'</p>';
+      body+='<p style="font-size:12px;opacity:.7">Your projects and settings are not touched. No internet is needed.</p>';
+      modal(body,function(){var cb=$('alsoDeps');var also=(deps.length&&cb&&cb.checked)?deps.map(function(d){return d.id}):[];vs.postMessage({type:'uninstall',id:m.id,confirmed:true,alsoRemove:also})},m.packages.length||deps.length?'Uninstall':'OK',true)}
   }
 });
 vs.postMessage({type:'ready'});
