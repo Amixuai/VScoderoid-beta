@@ -129,12 +129,13 @@ async function scan(list, onPartial) {
     const aptMain = !!(main && dp.get(main) && dp.get(main).installed);
     let altUsed = null;
     let found = t.bins.length > 0 && t.bins.every((b) => bn.has(b));
-    if (t.probe) found = fs.existsSync(t.probe);
+    const probes = [].concat(t.probe || []); const probeHit = probes.find((p) => fs.existsSync(p));
+    if (probes.length) found = !!probeHit;
     if (!found && t.alt) { altUsed = t.alt.find((a) => a.bins.every((b) => bn.has(b))) || null; if (altUsed) found = true; }
     const spec = altUsed || t;
     const p0 = main ? pol.get(main) : null;
     const allCand = apt.length > 0 && apt.every((p) => pol.get(p) && pol.get(p).candidate);
-    const path = found ? (t.probe || bn.get(spec.bins[0])) : null;
+    const path = found ? (probeHit || bn.get(spec.bins[0])) : null;
     const r = {
       id: t.id, group: t.group, name: t.name, desc: t.desc, icon: t.icon, note: t.note || '', base: !!t.base,
       requires: t.requires, method: t.vendor ? 'official' : t.managed === 'npm' ? 'npm' : 'apt',
@@ -153,7 +154,7 @@ async function scan(list, onPartial) {
       if (!altUsed && aptMain && p0 && p0.installed && p0.candidate && p0.installed !== p0.candidate) r.update = { installed: p0.installed, candidate: p0.candidate };
       if (!altUsed && !t.vendor && t.managed !== 'npm') { const kib = apt.filter((p) => !SHARED_PKGS.includes(p) && dp.get(p) && dp.get(p).installed).reduce((a, p) => a + dp.get(p).kib, 0); r.installedBytes = kib * 1024 || null; }
       r._dir = ownDir(t, real);
-      r._sig = (t.probe ? statSig(t.probe) : spec.bins.map((b) => statSig(bn.get(b))).join('|')) + '#' + (main && dp.get(main) ? dp.get(main).version : '') +
+      r._sig = (probeHit ? statSig(probeHit) : spec.bins.map((b) => statSig(bn.get(b))).join('|')) + '#' + (main && dp.get(main) ? dp.get(main).version : '') +
         '#' + t.requires.map((d) => byId(d).bins.map((b) => (bn.has(b) ? statSig(bn.get(b)) : 'none')).join(',')).join(';');
       return r;
     }
@@ -598,9 +599,23 @@ function ensureX86Tests() {
 /** Backup before Box64 is added: package list, apt config, shell setup. Rollback = Uninstall Box64 (+ x86_64 libraries). */
 async function backupBeforeBox64(job) {
   const dir = '/root/.vscoderoid/backup/box64-' + new Date().toISOString().replace(/[:.]/g, '-');
-  const r = await sh('mkdir -p ' + q(dir) + ' && dpkg --get-selections > ' + q(dir + '/selections.txt') + ' 2>&1; cp -a /etc/apt ' + q(dir + '/apt-etc') + ' 2>&1; ' +
-    'cp -a /root/.vscoderoid/env.sh /root/.bashrc /root/.profile ' + q(dir) + ' 2>&1; ls /usr/local/bin > ' + q(dir + '/local-bin.txt') + ' 2>&1');
-  job.log('Backup written to ' + dir + (r.code === 0 ? '' : ' (some files missing: ' + r.out.trim().split('\n')[0] + ')'));
+  const priv = ['/usr/local/lib/vscoderoid/box64', '/usr/local/lib/vscoderoid/x86libs', '/usr/local/bin/run-x86'].filter((p) => fs.existsSync(p));
+  const cmds = ['mkdir -p ' + q(dir), 'dpkg --get-selections > ' + q(dir + '/selections.txt') + ' 2>&1', 'cp -a /etc/apt ' + q(dir + '/apt-etc') + ' 2>&1',
+    'cp -a /root/.vscoderoid/env.sh /root/.bashrc /root/.profile ' + q(dir) + ' 2>&1', 'ls /usr/local/bin > ' + q(dir + '/local-bin.txt') + ' 2>&1',
+    'dpkg -s box64 > ' + q(dir + '/box64-package-status.txt') + ' 2>&1; true'];
+  if (fs.existsSync('/etc/box64.box64rc')) cmds.push('cp -a /etc/box64.box64rc ' + q(dir + '/box64.box64rc'));      // Box64 configuration
+  if (fs.existsSync('/usr/bin/box64')) cmds.push('cp -a /usr/bin/box64 ' + q(dir + '/box64.bin'));
+  if (priv.length) cmds.push('tar -czf ' + q(dir + '/private-files.tar.gz') + ' -C / ' + priv.map((p) => q(p.slice(1))).join(' '));
+  cmds.push('(cd ' + q(dir) + ' && find . -type f ! -name MANIFEST.sha256 -exec sha256sum {} +) > ' + q(dir + '/MANIFEST.sha256'));
+  const restore = '#!/bin/sh\n# Restores the files this backup holds. The Box64 package itself is restored with: apt-get install box64\nset -e\nD=$(dirname "$0")\n' +
+    '(cd "$D" && sha256sum -c MANIFEST.sha256 >/dev/null) || { echo "backup is damaged, nothing restored"; exit 1; }\n' +
+    '[ -f "$D/private-files.tar.gz" ] && tar -xzf "$D/private-files.tar.gz" -C /\n' +
+    '[ ! -f "$D/box64.box64rc" ] || cp -a "$D/box64.box64rc" /etc/box64.box64rc\\n' +
+    'cp -a "$D/env.sh" /root/.vscoderoid/env.sh; cp -a "$D/.bashrc" /root/.bashrc; cp -a "$D/.profile" /root/.profile\necho "restored from $D"\n';
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'restore.sh'), restore, { mode: 0o755 });
+  const r = await sh(cmds.join(' && ').replace(/ && dpkg -s box64/, '; dpkg -s box64'));
+  job.log('Backup written to ' + dir + ' (' + (r.code === 0 ? 'complete, with checksums and restore.sh' : 'some parts missing: ' + r.out.trim().split('\n')[0]) + ')');
+  return dir;
 }
 /** x86_64 libc/libstdc++ for dynamically linked x86_64 programs, from Debian's official amd64 packages (sha256 verified), kept in a private folder. */
 async function installX86Libs(job) {
@@ -657,7 +672,7 @@ async function verifyTool(t, job, okMsg) {
   job.progress({ phase: 'verifying', stage: 'Verifying', percent: null, speed: null, eta: null, done: null, total: null });
   const st = await detectOne(t.id);
   if (st && (st.status === 'ready' || st.status === 'update')) return { ok: true, message: okMsg + (st.version ? ' (v' + st.version + ')' : ''), status: st.status };
-  return { ok: false, message: (st && (st.verifyOut || st.reason)) || 'The tool did not pass verification after installation.', status: st && st.status };
+  return { ok: false, message: (st && (st.verifyOut || st.reason)) || ('Verification found no usable ' + t.name + ' (status: ' + (st ? st.status : 'unknown') + (st && !st.path ? ', program not found at the expected location' : '') + ').'), status: st && st.status };
 }
 function outcome(r, t, what) {
   if (!r) return null;
@@ -719,6 +734,13 @@ const ops = {
     const t = byId(id); const st = await detectOne(id);
     if (!isPresent(st)) return { ok: true, message: t.name + ' is not installed. Nothing was removed.', noop: true };
     job.noCancel = true; job.cancelable = false;
+    if (t.prep === 'box64' || t.vendor === 'x86libs') {          // no destructive step without a verified backup
+      job.progress({ phase: 'preparing', stage: 'Backing up', percent: null, speed: null, eta: null, done: null, total: null });
+      const bdir = await backupBeforeBox64(job);
+      const chk = await sh('cd ' + q(bdir) + ' && sha256sum -c MANIFEST.sha256 >/dev/null 2>&1 && echo ok');
+      if (chk.out.trim() !== 'ok') return { ok: false, message: 'The backup could not be verified, so nothing was removed. (' + bdir + ')' };
+      job.log('Backup verified: ' + bdir + ' (restore with: sh ' + bdir + '/restore.sh)');
+    }
     const deps = presentDependents(id);
     const chosen = new Set(opts.alsoRemove || []);
     const left = deps.filter((d) => !chosen.has(d.id));
@@ -861,8 +883,13 @@ async function sizeOf(id) {
   else {
     const list = st.pkgs.map(q).join(' ');
     const sim = await sh(APT + ' ' + ARCH_OPT + ' -s install --no-install-recommends ' + list + ' 2>&1');
-    const p = parseSim(sim.out);
-    data = sim.code === 0 && st.listsOk ? { download: p.need, installed: p.installed, estimate: true } : { download: null, installed: null, note: 'Unavailable until package lists are downloaded.' };
+    const uris = await sh(APT + ' ' + ARCH_OPT + ' install --print-uris --no-install-recommends ' + list + ' 2>&1');
+    const p = parseSim(sim.out); const items = parseUris(uris.out);
+    if (!(sim.code === 0 && uris.code === 0 && st.listsOk)) data = { download: null, installed: null, note: 'Unavailable until package lists are downloaded.' };
+    else if (items.length) data = { download: items.reduce((a, i) => a + i.size, 0), installed: p.installed, estimate: true };       // exact sizes of the files to fetch
+    else if (p.inst > 0 && p.need > 0) data = { download: p.need, installed: p.installed, estimate: true };                           // fallback: apt's own summary
+    else if (p.inst > 0) data = { download: 0, cached: true, installed: p.installed, estimate: true };                                // everything already downloaded
+    else data = { download: null, installed: null, note: 'Size could not be determined.' };
   }
   const deps = depChain(t, (d) => lastStates.get(d)); data.deps = [];
   for (const d of deps) { const ds = await sizeOf(d.id); data.deps.push({ id: d.id, name: d.name, download: ds.download, installed: ds.installed }); }
@@ -887,5 +914,5 @@ async function details(id) {
 module.exports = {
   CATALOG, detectAll, detectOne, fingerprint, submit, cancel, jobsView, planInstall, previewUninstall, details, sizes, interruptedOperation,
   externalOps, onState: (f) => listeners.state.add(f), onLog: (f) => listeners.log.add(f), dpkgState, aptProcs, lastStates,
-  _t: { parseAmd64Index, parseDpkg, parsePolicy, parseBins, parseVersion, parseAudit, elfArch, parseSim, parseUris, explain, toBytes }
+  _t: { backupBeforeBox64, parseAmd64Index, parseDpkg, parsePolicy, parseBins, parseVersion, parseAudit, elfArch, parseSim, parseUris, explain, toBytes }
 };

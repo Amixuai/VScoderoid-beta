@@ -121,9 +121,10 @@ function metaLine(t){
     var z=S.sizes[t.id];
     if(!z)return 'Calculating size...';
     if(z.latest)bits.push('Latest v'+z.latest);
-    var dl=fmtB(z.download), ins=fmtB(z.installed);
+    var dl=z.cached?null:(z.download>0?fmtB(z.download):null), ins=fmtB(z.installed);
     var depDl=(z.deps||[]).reduce(function(a,d){return a+(d.download||0)},0);
     if(dl){var tot=(z.download||0)+depDl; bits.push('Download '+fmtB(tot)+(depDl?' (incl. '+z.deps.map(function(d){return d.name}).join(', ')+')':''));}
+    else if(z.cached)bits.push('Already downloaded');
     else if(depDl)bits.push('Needs '+z.deps.map(function(d){return d.name}).join(', ')+' ('+fmtB(depDl)+' download)');
     else bits.push('Download size unavailable');
     if(ins)bits.push('Installed ≈ '+ins+' (estimate)');

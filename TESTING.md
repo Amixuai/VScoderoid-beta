@@ -81,3 +81,6 @@ P1 install Node.js only -> TypeScript card unchanged - P2 uninstall Node.js with
 
 ## Box64 round
 Logic tests only (see REPORT_box64.md). Phone tests B1-B8: UNTESTED.
+
+## Box64 fixes round
+See REPORT_box64_fixes.md. DEV tests only; phone re-tests: B8, B15, B19, B20, B23.
