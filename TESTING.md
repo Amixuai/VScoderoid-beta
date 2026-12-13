@@ -84,3 +84,6 @@ Logic tests only (see REPORT_box64.md). Phone tests B1-B8: UNTESTED.
 
 ## Box64 fixes round
 See REPORT_box64_fixes.md. DEV tests only; phone re-tests: B8, B15, B19, B20, B23.
+
+## Inventory audit round
+See REPORT_inventory_audit.md. DEV mock tests only; phone tests: install Codex, Android SDK (sdkmanager --version), a few new apt tools; uninstall via the Cargo / F# card; check kinds on the Databases tab.

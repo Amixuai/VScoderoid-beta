@@ -49,14 +49,14 @@ async function download(url, dest, onProgress, signal) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   const res = await get(url, { signal });
   const total = parseInt(res.headers['content-length'] || '0', 10);
-  const hash = crypto.createHash('sha256'); let done = 0;
+  const hash = crypto.createHash('sha256'); const hash1 = crypto.createHash('sha1'); let done = 0;
   await new Promise((ok, bad) => {
     const out = fs.createWriteStream(dest);
-    res.on('data', (d) => { hash.update(d); done += d.length; onProgress && onProgress(done, total); });
+    res.on('data', (d) => { hash.update(d); hash1.update(d); done += d.length; onProgress && onProgress(done, total); });
     res.on('error', bad); out.on('error', bad); out.on('finish', ok); res.pipe(out);
     if (signal) signal.addEventListener('abort', () => { res.destroy(new Error('cancelled')); out.destroy(); }, { once: true });
   });
-  return { sha256: hash.digest('hex'), bytes: done };
+  return { sha256: hash.digest('hex'), sha1: hash1.digest('hex'), bytes: done };
 }
 
 const sha = (s) => { const m = /\b([0-9a-fA-F]{64})\b/.exec(s || ''); return m ? m[1].toLowerCase() : null; };
@@ -112,6 +112,25 @@ const V = {
     }
   },
   x86libs: { bins: [], custom: true },
+  codex: {
+    bins: [{ name: 'codex', rel: 'codex-aarch64-unknown-linux-musl' }], needs: [],
+    async resolve() {                       // standalone static arm64 binary; checksum = the SHA-256 digest GitHub records for the asset
+      const r = await json('https://api.github.com/repos/openai/codex/releases/latest');
+      const file = 'codex-aarch64-unknown-linux-musl.tar.gz';
+      const a = r.assets.find((x) => x.name === file);
+      if (!a) throw new Error('Release ' + r.tag_name + ' has no ' + file);
+      const m = /^sha256:([0-9a-f]{64})$/i.exec(a.digest || '');
+      if (!m) throw new Error('GitHub published no SHA-256 digest for ' + file + '; refusing to install an unverified binary');
+      return { version: r.tag_name.replace(/^(rust-)?v/, ''), url: a.browser_download_url, sha256: m[1].toLowerCase(), kind: 'tgz', strip: 0, chmod: ['codex-aarch64-unknown-linux-musl'] };
+    }
+  },
+  androidsdk: {
+    bins: [{ name: 'sdkmanager', rel: 'cmdline-tools/latest/bin/sdkmanager' }, { name: 'avdmanager', rel: 'cmdline-tools/latest/bin/avdmanager' }], needs: ['unzip'],
+    async resolve() {                       // Google's own repository index; it publishes SHA-1 for each archive
+      const xml = await text('https://dl.google.com/android/repository/repository2-3.xml');
+      return parseAndroidCmdline(xml);
+    }
+  },
   deno: {
     bins: [{ name: 'deno', rel: 'deno' }], needs: ['unzip'],
     async resolve() {
@@ -149,8 +168,20 @@ const V = {
   dotnet: { bins: [{ name: 'dotnet', rel: 'dotnet' }], needs: [], libs: true, script: true }
 };
 
+function parseAndroidCmdline(xml) {
+  const pk = /<remotePackage path="cmdline-tools;latest">([\s\S]*?)<\/remotePackage>/.exec(xml);
+  if (!pk) throw new Error('cmdline-tools;latest not found in the Android repository index');
+  const rev = /<revision><major>(\d+)<\/major>(?:<minor>(\d+)<\/minor>)?/.exec(pk[1]);
+  for (const a of pk[1].split('<archive>').slice(1)) {
+    if (!/<host-os>linux<\/host-os>/.test(a)) continue;
+    const u = /<url>([^<]+)<\/url>/.exec(a), c = /<checksum type="sha1">([0-9a-f]{40})<\/checksum>/i.exec(a);
+    if (!u || !c) continue;
+    return { version: rev ? rev[1] + (rev[2] ? '.' + rev[2] : '') : 'latest', url: 'https://dl.google.com/android/repository/' + u[1], sha1: c[1].toLowerCase(), kind: 'zip', strip: 1, nest: 'cmdline-tools/latest', chmod: ['cmdline-tools/latest/bin/sdkmanager', 'cmdline-tools/latest/bin/avdmanager'] };
+  }
+  throw new Error('No linux archive with a SHA-1 checksum for cmdline-tools');
+}
 function dirOf(id) { return path.join(ROOT, id); }
 function linksOf(id) { return V[id].bins.map((b) => path.join(BIN, b.name)); }
 const isVendor = (id) => !!V[id];
 
-module.exports = { V, isVendor, get, text, json, download, headSize, dirOf, linksOf, ROOT, BIN, DL };
+module.exports = { parseAndroidCmdline, V, isVendor, get, text, json, download, headSize, dirOf, linksOf, ROOT, BIN, DL };

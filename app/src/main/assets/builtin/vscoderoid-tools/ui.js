@@ -109,7 +109,7 @@ function progress(t,j){
   return '<div class="prog"><div class="prow"><span>'+sp+esc(st)+'</span><span>'+right+'</span></div>'+bar+'<div class="psub">'+esc(sub)+'</div></div>';
 }
 function metaLine(t){
-  var bits=[];
+  var bits=[]; if(t.kind&&t.status!=='unsupported')bits.push(t.kind);
   if(t.status==='blocked')return t.reason||'';
   if(t.status==='ready'||t.status==='update'||t.status==='repair'){
     if(t.version)bits.push('v'+t.version); if(t.arch==='arm64')bits.push('arm64'); if(t.via)bits.push('via '+t.via);

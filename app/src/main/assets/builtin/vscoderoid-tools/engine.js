@@ -137,7 +137,7 @@ async function scan(list, onPartial) {
     const allCand = apt.length > 0 && apt.every((p) => pol.get(p) && pol.get(p).candidate);
     const path = found ? (probeHit || bn.get(spec.bins[0])) : null;
     const r = {
-      id: t.id, group: t.group, name: t.name, desc: t.desc, icon: t.icon, note: t.note || '', base: !!t.base,
+      id: t.id, group: t.group, name: t.name, desc: t.desc, icon: t.icon, note: t.note || '', base: !!t.base, kind: t.kind || null,
       requires: t.requires, method: t.vendor ? 'official' : t.managed === 'npm' ? 'npm' : 'apt',
       pkgs: t.vendor ? [] : t.managed === 'npm' ? [t.npm] : apt, status: 'not_installed', version: null, arch: null, path, source: null,
       reason: '', update: null, verifyOut: '', archOk, listsOk, installedBytes: null,
@@ -206,12 +206,18 @@ function withDeps(list) {
   return list;
 }
 function remember(list) { list.forEach((r) => lastStates.set(r.id, r)); return list; }
+/** A card that is only another name for the SAME installation (Cargo = Rust, F# / VB.NET = .NET SDK): it mirrors the owner's real state. */
+const aliasState = (t, b) => Object.assign({}, b, { id: t.id, group: t.group, name: t.name, desc: t.desc, icon: t.icon, kind: t.kind || null, aliasOf: byId(t.alias).name, note: 'Same installation as ' + byId(t.alias).name + '; nothing extra is installed.' });
+const rid = (id) => { const t = byId(id); return t && t.alias ? t.alias : id; };
 async function detectAll(onPartial) {
-  const full = await scan(CATALOG, onPartial ? (p) => { remember(p); onPartial(p); } : null);
+  const full = await scan(CATALOG.filter((t) => !t.alias), onPartial ? (p) => { remember(p); onPartial(p); } : null);
+  for (const t of CATALOG.filter((x) => x.alias)) { const b = full.find((x) => x.id === t.alias); if (b) full.push(aliasState(t, b)); }
   remember(full); withDeps(full); return full;
 }
 function closure(t, seen) { seen = seen || new Set(); const out = [t]; seen.add(t.id); for (const d of t.requires) if (!seen.has(d)) out.push(...closure(byId(d), seen)); return out; }
-async function detectOne(id) { vcache.delete(id); const list = remember(await scan(closure(byId(id)))); return list.find((x) => x.id === id); }
+async function detectOne(id) {
+  const al = byId(id); if (al && al.alias) { const b = await detectOne(al.alias); const r = aliasState(al, b); lastStates.set(id, r); return r; }
+  vcache.delete(id); const list = remember(await scan(closure(byId(id)))); return list.find((x) => x.id === id); }
 function depChain(t, st, seen) {
   seen = seen || new Set(); const out = [];
   for (const d of t.requires) { const s = st(d); if (s && s.status !== 'ready' && s.status !== 'update' && !seen.has(d)) { seen.add(d); out.push(...depChain(byId(d), st, seen), byId(d)); } }
@@ -320,6 +326,7 @@ function emitState(now) {
 function jobsView() {
   const o = externalOps(); let pos = 0;
   for (const j of jobs) o[j.id] = Object.assign({ state: j.state, kind: j.kind, cancelable: j.state === 'waiting' || !!j.cancelable }, j.prog, j.state === 'waiting' ? { position: ++pos } : {});
+  for (const t of CATALOG) if (t.alias && o[t.alias]) o[t.id] = o[t.alias];      // alias cards show the owner's operation
   return o;
 }
 function writeOpFile() {
@@ -327,7 +334,7 @@ function writeOpFile() {
     if (run.length) fs.writeFileSync(path.join(E.state, 'operation.json'), JSON.stringify(run)); else fs.unlinkSync(path.join(E.state, 'operation.json')); } catch (e) {}
 }
 function submit(kind, id, opts, onDone) {
-  const key = id || '*';
+  const key = id ? rid(id) : '*';
   const ex = jobs.find((j) => j.id === key);
   if (ex) return { duplicate: true, kind: ex.kind };
   const xt = externalOps()[key];
@@ -344,6 +351,7 @@ function submit(kind, id, opts, onDone) {
   return { queued: true };
 }
 function cancel(id) {
+  id = rid(id);
   const j = jobs.find((x) => x.id === id);
   if (!j) return cancelExternal(id);
   if (j.state === 'waiting') { jobs.splice(jobs.indexOf(j), 1); emitState(true); return { ok: true }; }
@@ -570,7 +578,7 @@ async function vendorInstall(t, job) {
     try { got = await vendors.download(rel.url, file, (d, tot) => meter.update(d, tot), ctl.signal); }
     catch (e) { job.abort = null; try { fs.unlinkSync(file); } catch (x) {} return job.cancelled ? { cancelled: true } : { err: 'Download failed: ' + e.message }; }
     job.abort = null;
-    if (got.sha256 !== rel.sha256) { try { fs.unlinkSync(file); } catch (e) {} return { err: 'Checksum mismatch: expected ' + rel.sha256 + ', got ' + got.sha256 + '. The file was deleted and nothing was installed.' }; }
+    if (rel.sha256 ? got.sha256 !== rel.sha256 : got.sha1 !== rel.sha1) { try { fs.unlinkSync(file); } catch (e) {} return { err: 'Checksum mismatch: expected ' + (rel.sha256 || rel.sha1) + ', got ' + (rel.sha256 ? got.sha256 : got.sha1) + '. The file was deleted and nothing was installed.' }; }
     job.log('Checksum verified (sha256).');
     job.noCancel = true; job.cancelable = false;
     job.progress({ phase: 'installing', stage: 'Installing', percent: null, speed: null, eta: null, done: null, total: null });
@@ -578,7 +586,8 @@ async function vendorInstall(t, job) {
     const unpack = rel.kind === 'zip' ? 'unzip -q ' + q(file) + ' -d ' + q(xt) : 'tar -xzf ' + q(file) + ' -C ' + q(xt);
     const script = ['set -e', 'rm -rf ' + q(xt) + ' ' + q(old), 'mkdir -p ' + q(xt), unpack,
       rel.strip ? 'top=$(ls -A ' + q(xt) + '); [ "$(printf "%s\\n" "$top" | wc -l)" = 1 ] && [ -d ' + q(xt) + '/"$top" ] || { echo "unexpected archive layout" >&2; exit 1; }; src=' + q(xt) + '/"$top"' : 'src=' + q(xt),
-      '[ ! -d ' + q(dir) + ' ] || mv ' + q(dir) + ' ' + q(old), 'mv "$src" ' + q(dir), 'rm -rf ' + q(old) + ' ' + q(xt)].join('\n');
+      '[ ! -d ' + q(dir) + ' ] || mv ' + q(dir) + ' ' + q(old),
+      rel.nest ? 'mkdir -p ' + q(dir + '/' + rel.nest.split('/').slice(0, -1).join('/')) + ' && mv "$src" ' + q(dir + '/' + rel.nest) : 'mv "$src" ' + q(dir), 'rm -rf ' + q(old) + ' ' + q(xt)].join('\n');
     const r = await sh(script); job.noCancel = false;
     if (r.code !== 0) { await sh('rm -rf ' + q(xt)); return { err: 'Extraction failed: ' + r.out.trim().split('\n').slice(-3).join('\n') }; }
     for (const c of rel.chmod || []) await sh('chmod +x ' + q(path.join(dir, c)));
@@ -683,6 +692,7 @@ function outcome(r, t, what) {
 
 // ======================================================================= operations ======================================
 async function planInstall(id) {
+  id = rid(id);
   const t = byId(id); const st = await detectOne(id);
   if (st.status === 'ready' || st.status === 'update') return { already: true, message: t.name + ' is already installed (v' + st.version + '). Nothing was downloaded.' };
   if (st.status === 'unsupported') return { unsupported: true, message: st.reason };
@@ -766,7 +776,7 @@ const ops = {
 function presentDependents(id) {
   const out = []; const depth = new Map();
   if (id === 'gcc') return CATALOG.filter((x) => x.toolchain === 'GCC' && isPresent(lastStates.get(x.id))).map((x) => ({ id: x.id, name: x.name }));
-  const walk = (cur, d) => { for (const x of CATALOG) if (x.requires.includes(cur) && isPresent(lastStates.get(x.id)) && !(depth.has(x.id) && depth.get(x.id) >= d)) { depth.set(x.id, d); out.push(x); walk(x.id, d + 1); } };
+  const walk = (cur, d) => { for (const x of CATALOG) if (!x.alias && x.requires.includes(cur) && isPresent(lastStates.get(x.id)) && !(depth.has(x.id) && depth.get(x.id) >= d)) { depth.set(x.id, d); out.push(x); walk(x.id, d + 1); } };
   walk(id, 1);
   return uniq(out).sort((a, b) => depth.get(b.id) - depth.get(a.id)).map((x) => ({ id: x.id, name: x.name }));
 }
@@ -810,7 +820,7 @@ async function afterRemove(t, job) {
 /** Packages that must stay because ANOTHER installed catalogue tool still needs them (dependency closure of the others). */
 async function keepSet(id, ignore) {
   ignore = ignore || new Set([id]);
-  const others = CATALOG.filter((x) => !ignore.has(x.id) && !x.aggregate && !x.vendor && x.managed === 'apt' && isPresent(lastStates.get(x.id)) && !lastStates.get(x.id).viaAlt);
+  const others = CATALOG.filter((x) => !ignore.has(x.id) && !x.alias && !x.aggregate && !x.vendor && x.managed === 'apt' && isPresent(lastStates.get(x.id)) && !lastStates.get(x.id).viaAlt);
   const pk = uniq(others.flatMap((x) => lastStates.get(x.id).pkgs));
   if (!pk.length) return new Set();
   const inst = await sh("dpkg-query -W -f='${Package} ${db:Status-Abbrev}\\n' " + pk.map(q).join(' ') + ' 2>/dev/null');
@@ -839,11 +849,12 @@ async function removalTargets(t, st, ignore) {
   if (kept.length) {
     const rd = await sh('apt-cache rdepends --installed --no-recommends --no-suggests ' + kept.map(q).join(' ') + ' 2>/dev/null');
     const names = new Set(rd.out.split('\n').filter((l) => /^\s+\S/.test(l)).map((l) => l.trim().replace(/^\|/, '')));
-    sharedWith = CATALOG.filter((x) => x.id !== t.id && !x.aggregate && !(ignore && ignore.has(x.id)) && isPresent(lastStates.get(x.id)) && lastStates.get(x.id).pkgs.some((p) => names.has(p) || kept.includes(p))).map((x) => x.name);
+    sharedWith = CATALOG.filter((x) => x.id !== t.id && !x.alias && !x.aggregate && !(ignore && ignore.has(x.id)) && isPresent(lastStates.get(x.id)) && lastStates.get(x.id).pkgs.some((p) => names.has(p) || kept.includes(p))).map((x) => x.name);
   }
   return { targets, kept, sharedWith };
 }
 async function previewUninstall(id) {
+  id = rid(id);
   const t = byId(id); const st = await detectOne(id);
   if (!isPresent(st)) return { notInstalled: t.name + ' is not installed. Nothing to remove.' };
   if (t.base) return { blocked: t.name + ' is part of the base system and is not removed here.' };
@@ -863,13 +874,14 @@ async function previewUninstall(id) {
   return { confirm: { id, name: t.name, packages: all, affected: affectedBy(id, all), dependents, sharedWith: plan.sharedWith, kept: plan.kept } };
 }
 function affectedBy(id, removed) {
-  return CATALOG.filter((x) => x.id !== id && lastStates.get(x.id) && ['ready', 'update'].includes(lastStates.get(x.id).status) &&
+  return CATALOG.filter((x) => x.id !== id && !x.alias && lastStates.get(x.id) && ['ready', 'update'].includes(lastStates.get(x.id).status) &&
     ((x.apt[0] && removed.includes(x.apt[0])) || x.requires.includes(id))).map((x) => x.name);
 }
 
 // ======================================================================= sizes (before install) =========================
 const sizeCache = new Map();
 async function sizeOf(id) {
+  id = rid(id);
   try { fs.mkdirSync(path.join(E.arch, 'partial'), { recursive: true }); } catch (e) {}
   const t = byId(id); const st = lastStates.get(id) || await detectOne(id);
   const key = fingerprint();
@@ -899,6 +911,7 @@ async function sizeOf(id) {
 async function sizes(ids, cb) { await pool(ids, 2, async (id) => { try { const d = await sizeOf(id); cb(id, d); } catch (e) {} }); }
 
 async function details(id) {
+  const asked = id; id = rid(id);
   const t = byId(id); const st = await detectOne(id);
   const equiv = t.vendor ? 'official ' + t.name + ' release -> ' + vendors.dirOf(t.vendor) : t.managed === 'npm' ? 'npm install -g ' + t.npm : 'apt install ' + st.pkgs.join(' ');
   let autoInstalled = null, requiredBy = [];

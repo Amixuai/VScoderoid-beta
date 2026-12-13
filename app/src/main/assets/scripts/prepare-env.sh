@@ -11,6 +11,7 @@ cat > "$D/env.sh" <<'ENV'
 for d in /root/.cargo/bin /root/go/bin /usr/local/go/bin /root/.local/bin /root/.config/composer/vendor/bin; do
   case ":$PATH:" in *":$d:"*) ;; *) PATH="$PATH:$d" ;; esac
 done
+[ -d /usr/local/lib/vscoderoid/androidsdk ] && export ANDROID_HOME=/usr/local/lib/vscoderoid/androidsdk ANDROID_SDK_ROOT=/usr/local/lib/vscoderoid/androidsdk
 export PATH GOPATH=/root/go
 ENV
 
